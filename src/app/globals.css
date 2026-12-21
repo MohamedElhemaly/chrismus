@@ -1,26 +1,151 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-cairo), system-ui, sans-serif;
+  --font-serif: var(--font-playfair), Georgia, serif;
+  --font-hand: var(--font-marhey), var(--font-cairo), cursive;
+  --color-crimson-deep: #2b0303;
+  --color-crimson-mid: #4c0707;
+  --color-crimson-glow: #6d0d10;
+  --color-cream: #fdf6e9;
+  --color-parchment: #f4e6cc;
+  --color-gold: #e4b96a;
+  --color-kraft: #cfa97b;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+.festive-bg {
+  background:
+    radial-gradient(circle at 50% 18%, rgba(160, 26, 30, 0.42) 0%, rgba(92, 10, 10, 0) 48%),
+    radial-gradient(circle at 18% 60%, rgba(122, 16, 18, 0.35) 0%, transparent 45%),
+    radial-gradient(circle at 82% 76%, rgba(140, 22, 24, 0.3) 0%, transparent 42%),
+    radial-gradient(ellipse at 50% 0%, #640c0d 0%, #4b0809 38%, #2b0303 100%);
+}
+
+.desktop-backdrop {
+  background:
+    radial-gradient(circle at 50% 12%, rgba(128, 18, 22, 0.38) 0%, transparent 55%),
+    linear-gradient(180deg, #1b0202 0%, #120101 55%, #1b0202 100%);
+}
+
+.cream-card-shadow {
+  box-shadow:
+    0 24px 54px -18px rgba(10, 0, 0, 0.72),
+    0 8px 20px -6px rgba(24, 2, 2, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.polaroid-shadow {
+  box-shadow:
+    0 20px 40px -14px rgba(12, 0, 0, 0.68),
+    0 6px 14px -4px rgba(20, 2, 2, 0.38);
+}
+
+.kraft-texture {
+  background-color: #d6b286;
+  background-image:
+    radial-gradient(rgba(120, 74, 34, 0.14) 1px, transparent 0),
+    radial-gradient(rgba(255, 241, 214, 0.22) 1px, transparent 0),
+    linear-gradient(160deg, #dfbe95 0%, #cda372 60%, #bf9261 100%);
+  background-size: 16px 16px, 23px 23px, 100% 100%;
+  background-position: 0 0, 8px 11px, 0 0;
+}
+
+.wood-board {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(62, 31, 14, 0.08) 0px,
+      rgba(62, 31, 14, 0.08) 2px,
+      transparent 2px,
+      transparent 14px
+    ),
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 224, 184, 0.06) 0px,
+      rgba(255, 224, 184, 0.06) 1px,
+      transparent 1px,
+      transparent 9px
+    ),
+    linear-gradient(180deg, #7f4925 0%, #643619 52%, #4c2711 100%);
+  box-shadow:
+    0 22px 46px -14px rgba(0, 0, 0, 0.72),
+    inset 0 2px 3px rgba(255, 219, 179, 0.22),
+    inset 0 -3px 6px rgba(24, 8, 2, 0.55);
+}
+
+/* Custom subtle scrollbars for love letter and admin */
+.soft-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.soft-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.soft-scroll::-webkit-scrollbar-thumb {
+  background: rgba(138, 42, 42, 0.28);
+  border-radius: 9999px;
+}
+.soft-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(138, 42, 42, 0.45);
+}
+
+@keyframes snowDrift {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--drift, 18px), 52vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(0, 112vh, 0) rotate(360deg);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.snowflake {
+  animation-name: snowDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes twinkleGlow {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.fairy-light {
+  animation: twinkleGlow var(--twinkle-dur, 2.4s) ease-in-out var(--twinkle-delay, 0s) infinite;
+}
+
+@keyframes gentleSway {
+  0%, 100% {
+    transform: rotate(-2.2deg);
+  }
+  50% {
+    transform: rotate(2.2deg);
+  }
+}
+
+.sway-slow {
+  transform-origin: top center;
+  animation: gentleSway var(--sway-dur, 5.2s) ease-in-out var(--sway-delay, 0s) infinite;
+}
+
+@keyframes eqBar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: eqBar var(--eq-dur, 0.8s) ease-in-out var(--eq-delay, 0s) infinite;
 }
