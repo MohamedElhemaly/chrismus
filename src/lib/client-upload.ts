@@ -1,9 +1,7 @@
+import type { AdminPayload, MediaSlot } from "@/lib/types";
+
 async function compressImageIfNeeded(file: File): Promise<File> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif") {
-    return file;
-  }
-  // Small images can be uploaded as-is
-  if (file.size < 350 * 1024) {
+  if (!file.type.startsWith("image/")) {
     return file;
   }
 
@@ -50,18 +48,31 @@ async function compressImageIfNeeded(file: File): Promise<File> {
   });
 }
 
-export async function uploadMediaFile(file: File): Promise<{ url: string; provider: string }> {
-  const prepared = await compressImageIfNeeded(file);
+export async function uploadTenantMedia(
+  slug: string,
+  slot: MediaSlot,
+  file: File,
+  caption = ""
+): Promise<{ url: string; data: AdminPayload }> {
+  const isPhoto = slot !== "voice" && slot !== "music";
+  const prepared = isPhoto ? await compressImageIfNeeded(file) : file;
+
   const formData = new FormData();
+  formData.append("slot", slot);
+  formData.append("caption", caption);
   formData.append("file", prepared);
 
-  const res = await fetch("/api/admin/upload", {
+  const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/photos`, {
     method: "POST",
     body: formData,
   });
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(json.error || "Upload failed");
+    const err = new Error(json.error || "مش قادر أحفظ، جرّب تاني") as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
   }
-  return { url: json.url as string, provider: json.provider as string };
+  return { url: json.url as string, data: json.data as AdminPayload };
 }

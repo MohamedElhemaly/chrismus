@@ -1,34 +1,54 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { db, ensureDbReady } from "@/db";
-import { mediaAssets } from "@/db/schema";
+import { getPublicMediaById } from "@/lib/media";
 
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await ensureDbReady();
     const { id } = await context.params;
-    const rows = await db
-      .select()
-      .from(mediaAssets)
-      .where(eq(mediaAssets.id, id))
-      .limit(1);
+    const asset = await getPublicMediaById(id);
 
-    const asset = rows[0];
+    // Missing asset, orphan (tenant_id IS NULL), or non-live tenant -> 404
     if (!asset) {
-      return new NextResponse("Not found", { status: 404 });
+      return new NextResponse(null, { status: 404 });
     }
 
-    const buffer = Buffer.from(asset.dataBase64, "base64");
+    const cacheControl =
+      asset.tenantStatus === "live"
+        ? "public, max-age=31536000, immutable"
+        : "private, max-age=0, must-revalidate";
+
+    if (asset.isBlob && asset.blobUrl) {
+      const rangeHeader = req.headers.get("range");
+      const upstream = await fetch(asset.blobUrl, {
+        headers: rangeHeader ? { range: rangeHeader } : undefined,
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        return new NextResponse(null, { status: 404 });
+      }
+      const headers = new Headers();
+      headers.set("Content-Type", asset.mimeType);
+      headers.set("Accept-Ranges", "bytes");
+      headers.set("Cache-Control", cacheControl);
+      const cl = upstream.headers.get("content-length");
+      const cr = upstream.headers.get("content-range");
+      if (cl) headers.set("Content-Length", cl);
+      if (cr) headers.set("Content-Range", cr);
+      return new NextResponse(upstream.body, { status: upstream.status, headers });
+    }
+
+    const buffer = asset.buffer;
+    if (!buffer) {
+      return new NextResponse(null, { status: 404 });
+    }
+
     const total = buffer.byteLength;
     const rangeHeader = req.headers.get("range");
-
     const baseHeaders: Record<string, string> = {
       "Content-Type": asset.mimeType,
       "Accept-Ranges": "bytes",
-      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cache-Control": cacheControl,
     };
 
     if (rangeHeader) {
@@ -62,7 +82,7 @@ export async function GET(
       },
     });
   } catch (err) {
-    console.error("GET /api/media/[id] error:", err);
-    return new NextResponse("Internal error", { status: 500 });
+    console.error("[media] error:", err);
+    return new NextResponse(null, { status: 500 });
   }
 }
