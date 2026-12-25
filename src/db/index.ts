@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
@@ -16,11 +17,29 @@ import {
 function resolveDatabaseUrl(): string {
   const envUrl = process.env.TURSO_DATABASE_URL?.trim();
   if (envUrl) return envUrl;
-  const dataDir = path.join(process.cwd(), "data");
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
+
+  const isServerless =
+    process.env.VERCEL === "1" ||
+    Boolean(process.env.VERCEL_ENV) ||
+    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+  if (isServerless) {
+    // Vercel/Lambda root filesystem (/var/task) is read-only; /tmp is writable.
+    const tmpFile = path.join(os.tmpdir(), "gift.db").replace(/\\/g, "/");
+    return `file:${tmpFile}`;
   }
-  return `file:${path.join(dataDir, "gift.db").replace(/\\/g, "/")}`;
+
+  try {
+    const dataDir = path.join(process.cwd(), "data");
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    return `file:${path.join(dataDir, "gift.db").replace(/\\/g, "/")}`;
+  } catch {
+    // Fallback for any read-only filesystem
+    const tmpFile = path.join(os.tmpdir(), "gift.db").replace(/\\/g, "/");
+    return `file:${tmpFile}`;
+  }
 }
 
 const url = resolveDatabaseUrl();
