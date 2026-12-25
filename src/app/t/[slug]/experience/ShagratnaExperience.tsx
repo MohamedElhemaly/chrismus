@@ -23,20 +23,42 @@ export function ShagratnaExperience({
 
   const gate = payload?.gate ?? initialGate;
 
+  // The beat script reads these, but must not re-initialise when they change.
+  const payloadRef = useRef(payload);
+  const gateRef = useRef(gate);
+  payloadRef.current = payload;
+  gateRef.current = gate;
+
+  // One init per phase: locked (gate only) and unlocked (the seven beats).
+  // `payload` and `gate` are deliberately not dependencies — they are read
+  // through the refs above, so a content change never tears the script down.
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     return initBeats(root, {
       slug,
       unlocked,
-      gate,
-      payload,
+      gate: gateRef.current,
+      payload: payloadRef.current,
       onUnlock: (nextPayload) => {
         setPayload(nextPayload);
         setUnlocked(true);
       },
     });
-  }, [slug, unlocked, gate, payload]);
+  }, [slug, unlocked]);
+
+  // Owns the "go to the content" scroll, outside the disposable instance.
+  // Runs on a fresh unlock and on a restored session, and cannot be cancelled
+  // by the re-init that follows an unlock.
+  useEffect(() => {
+    if (!unlocked) return;
+    const id = window.requestAnimationFrame(() => {
+      document
+        .getElementById("beat-tree")
+        ?.scrollIntoView({ behavior: "auto", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [unlocked]);
 
   return (
     <div id="sg-root" ref={rootRef} dir="rtl" lang="ar">
@@ -264,7 +286,7 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               <div className="blob b3" aria-hidden="true" />
               <div className="blob b4" aria-hidden="true" />
 
-              <div className="reveal" style={{ ["--i" as string]: 0, zIndex: 2 }}>
+              <div className="reveal" style={{ ["--i" as string]: 0, zIndex: 7 }}>
                 <div className="env-kicker">
                   <span className="ltr">letterbox</span>
                 </div>

@@ -372,6 +372,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
   };
 
   // ========= GATE (SERVER-VERIFIED) =========
+  const gateSection = document.getElementById("beat-gate");
   const gateCard = document.getElementById("gate-card");
   const gateForm = document.getElementById("gate-form");
   const gateInput = document.getElementById("gate-password") as HTMLInputElement | null;
@@ -388,15 +389,26 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
 
   if (cfg.unlocked) {
     root.classList.add("is-unlocked");
+    // Already through the gate: take the door out of the page instead of
+    // leaving an empty full screen above the content.
+    gateSection?.classList.add("beat-hidden-gate");
     if (musicPill && musicAvailable && cfg.payload?.musicUrl) {
       musicPill.classList.add("visible", "is-muted");
     }
   }
 
-  if (gateForm && gateInput && gateCard && gateError && !cfg.unlocked) {
+  // The form is always handled. If it is ever submitted while unlocked it must
+  // go to the content — never fall through to a native GET, which is a reload.
+  if (gateForm && gateInput && gateCard && gateError) {
     let busy = false;
     on(gateForm, "submit", async (e: Event) => {
       e.preventDefault();
+      if (cfg.unlocked) {
+        document
+          .getElementById("beat-tree")
+          ?.scrollIntoView({ behavior: "auto", block: "start" });
+        return;
+      }
       if (busy) return;
       const val = gateInput.value.trim();
       if (!val) return;
@@ -411,14 +423,10 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
         if (res.ok && json.payload) {
           Store.set("unlocked", true);
           gateError.classList.remove("show");
-          gateCard.classList.add("lifting");
+          gateSection?.classList.add("beat-hidden-gate");
           snowBoost = 4.2;
           spawnSparkles(window.innerWidth / 2, window.innerHeight / 2, 16);
           cfg.onUnlock(json.payload as PublicPayload);
-          safeTimeout(() => {
-            const treeEl = document.getElementById("beat-tree");
-            treeEl?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth" });
-          }, 700);
         } else {
           gateError.textContent =
             typeof json.error === "string" ? json.error : "مش ده… فكر تاني";
