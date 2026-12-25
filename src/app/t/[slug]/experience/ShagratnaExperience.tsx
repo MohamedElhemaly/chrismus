@@ -2,6 +2,17 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { initBeats } from "./beats";
+import { StoryPlayer } from "./StoryPlayer";
+import { ReplyBox } from "./ReplyBox";
+import { ShareCard } from "./ShareCard";
+import { SceneMessage } from "./SceneMessage";
+import { SceneCode } from "./SceneCode";
+import { ScenePetals } from "./ScenePetals";
+import { ScenePost } from "./ScenePost";
+import { SceneSong } from "./SceneSong";
+import { SceneFly } from "./SceneFly";
+import { ProgressRail } from "./ProgressRail";
+import { HelpPill } from "./HelpPill";
 import type { GateInfo, PublicPayload } from "@/lib/types";
 
 interface ShagratnaExperienceProps {
@@ -26,8 +37,10 @@ export function ShagratnaExperience({
   // The beat script reads these, but must not re-initialise when they change.
   const payloadRef = useRef(payload);
   const gateRef = useRef(gate);
-  payloadRef.current = payload;
-  gateRef.current = gate;
+  useEffect(() => {
+    payloadRef.current = payload;
+    gateRef.current = gate;
+  }, [payload, gate]);
 
   // One init per phase: locked (gate only) and unlocked (the seven beats).
   // `payload` and `gate` are deliberately not dependencies — they are read
@@ -52,12 +65,18 @@ export function ShagratnaExperience({
   // by the re-init that follows an unlock.
   useEffect(() => {
     if (!unlocked) return;
+    const root = rootRef.current;
+    root?.classList.add("gate-handover");
     const id = window.requestAnimationFrame(() => {
       document
         .getElementById("beat-tree")
         ?.scrollIntoView({ behavior: "auto", block: "start" });
     });
-    return () => window.cancelAnimationFrame(id);
+    const clear = window.setTimeout(() => root?.classList.remove("gate-handover"), 900);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.clearTimeout(clear);
+    };
   }, [unlocked]);
 
   return (
@@ -85,6 +104,13 @@ export function ShagratnaExperience({
       <button id="music-pill" type="button" aria-label="تشغيل أو إيقاف الموسيقى">
         ♪
       </button>
+
+      {unlocked && payload && (
+        <>
+          <ProgressRail />
+          <HelpPill />
+        </>
+      )}
 
       <main>
         {/* ========= BEAT 1: الباب ========= */}
@@ -196,10 +222,12 @@ export function ShagratnaExperience({
           </div>
         </section>
 
-        {/* Beats 2–7 render ONLY when server-unlocked */}
+        {/* Beats 2–13 render ONLY when server-unlocked */}
         {unlocked && payload && (
           <>
-            {/* ========= BEAT 2: الشجرة ========= */}
+            <SceneMessage messages={payload.messages} />
+
+            {/* ========= BEAT 3: الشجرة ========= */}
             <section id="beat-tree" className="beat" aria-label="الشجرة">
               <div className="beat-header reveal" style={{ ["--i" as string]: 0 }}>
                 <h2 id="tree-heading" className="beat-title">
@@ -249,7 +277,9 @@ export function ShagratnaExperience({
               </div>
             </section>
 
-            {/* ========= BEAT 3: البوكيه ========= */}
+            <SceneCode />
+
+            {/* ========= BEAT 5: البوكيه ========= */}
             <section id="beat-bouquet" className="beat" aria-label="البوكيه">
               <div className="bouquet-meta reveal" style={{ ["--i" as string]: 0 }}>
                 <span className="ltr">pixel bouquet</span>
@@ -279,7 +309,9 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               </div>
             </section>
 
-            {/* ========= BEAT 4: الظرف ========= */}
+            <ScenePetals reasons={payload.reasons} bouquetUrl="/assets/bouquet.png" />
+
+            {/* ========= BEAT 7: الظرف ========= */}
             <section id="beat-envelope" className="beat" aria-label="الظرف">
               <div className="blob b1" aria-hidden="true" />
               <div className="blob b2" aria-hidden="true" />
@@ -299,6 +331,10 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               <div id="envelope-wrap" className="envelope-wrap reveal" style={{ ["--i" as string]: 1 }}>
                 <div id="env-count" className="env-count" aria-live="polite">
                   ٠ من ٣
+                </div>
+                <div id="env-labels" className="env-labels" aria-hidden="true">
+                  <span data-step="stamps" className="is-active">الطوابع</span>
+                  <span data-step="seal">الشمع</span>
                 </div>
 
                 <svg className="envelope-svg" viewBox="0 0 322 202" aria-hidden="true">
@@ -330,7 +366,9 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               </p>
             </section>
 
-            {/* ========= BEAT 5: الخطاب ========= */}
+            <ScenePost />
+
+            {/* ========= BEAT 9: الخطاب ========= */}
             <section id="beat-letter" className="beat" aria-label="الخطاب">
               <div className="letter-card-wrap reveal" style={{ ["--i" as string]: 0 }}>
                 <article className="letter-card">
@@ -353,7 +391,9 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               </p>
             </section>
 
-            {/* ========= BEAT 6: الذكريات ========= */}
+            <SceneSong lyrics={payload.lyrics} hasMusic={Boolean(payload.musicUrl)} />
+
+            {/* ========= BEAT 11: الذكريات ========= */}
             <section id="beat-memories" className="beat" aria-label="الذكريات">
               <div className="beat-header reveal" style={{ ["--i" as string]: 0 }}>
                 <h2 className="beat-title">{payload.datesTitle}</h2>
@@ -415,7 +455,9 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
               <div id="dates-list" className="dates-list" />
             </section>
 
-            {/* ========= BEAT 7: العداد ========= */}
+            <SceneFly />
+
+            {/* ========= BEAT 13: الختام ========= */}
             <section id="beat-close" className="beat" aria-label="العداد">
               <div className="clothesline reveal" style={{ ["--i" as string]: 0 }}>
                 <svg className="clothesline-wires" viewBox="0 0 340 36" preserveAspectRatio="none" aria-hidden="true">
@@ -433,6 +475,7 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
                 </svg>
                 <div className="wood-sign">
                   <h2 className="sign-title">{payload.counterTitle}</h2>
+                  <p id="counter-label" className="counter-label" aria-live="polite" />
                   <div className="counter-grid" aria-live="polite">
                     <div className="counter-cell"><span id="c-days" className="counter-num">٠٠</span><span className="counter-lbl">يوم</span></div>
                     <div className="counter-cell"><span id="c-hours" className="counter-num">٠٠</span><span className="counter-lbl">ساعة</span></div>
@@ -466,9 +509,32 @@ bow   = bezier(knot, 0.95, 0.5, s) * mix(PALE, ROSE, 0.4)`}
                 </div>
               </div>
 
-              <button id="story-btn" className="story-pill reveal" style={{ ["--i" as string]: 4 }} type="button">
-                <span className="ltr">story</span>
-              </button>
+              {(payload.closing.title || payload.closing.body) && (
+                <div id="closing-card" className="closing-card reveal" style={{ ["--i" as string]: 6 }}>
+                  {payload.closing.title ? (
+                    <h2 className="closing-title">{payload.closing.title}</h2>
+                  ) : null}
+                  {payload.closing.body ? (
+                    <p className="closing-body">{payload.closing.body}</p>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="reveal" style={{ ["--i" as string]: 4 }}>
+                <ReplyBox slug={slug} />
+              </div>
+
+              <ShareCard slug={slug} payload={payload} />
+
+              <StoryPlayer
+                slides={payload.storySlides}
+                coverUrl={
+                  payload.storySlides.find((s) => s.imageUrl)?.imageUrl ??
+                  payload.photos.gate.url
+                }
+                fromName={payload.fromName}
+                closing={payload.closing}
+              />
             </section>
           </>
         )}

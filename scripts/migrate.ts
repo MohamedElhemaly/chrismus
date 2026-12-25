@@ -71,12 +71,32 @@ async function main() {
     await client.execute(stmt);
   }
 
+  // Existing databases predate these columns; CREATE TABLE IF NOT EXISTS is a no-op for them.
+  async function ensureColumn(table: string, column: string, ddl: string) {
+    const info = await client.execute(`PRAGMA table_info(${table})`);
+    const has = info.rows.some((r) => String(r.name) === column);
+    if (has) return;
+    await client.execute(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+    console.log(`Added ${table}.${column}.`);
+  }
+
+  await ensureColumn("tenant_pages", "counter_target_at", "counter_target_at TEXT");
+  await ensureColumn("tenant_pages", "counter_target_label", "counter_target_label TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("tenant_pages", "closing_title", "closing_title TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("tenant_pages", "closing_body", "closing_body TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("tenant_pages", "messages_json", "messages_json TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn("tenant_pages", "reasons_json", "reasons_json TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn("tenant_pages", "lyrics_json", "lyrics_json TEXT NOT NULL DEFAULT '[]'");
+
   // Ensure foreign_keys is on for inspection reporting
   const tables = [
     "tenants",
     "tenant_admins",
     "tenant_pages",
     "tenant_photos",
+    "tenant_story_slides",
+    "tenant_replies",
+    "tenant_tree_ornaments",
     "media_assets",
     "rate_limits",
   ];

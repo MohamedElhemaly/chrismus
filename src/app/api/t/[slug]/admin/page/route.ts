@@ -29,6 +29,13 @@ const patchSchema = z.object({
   datesTitle: z.string().trim().max(40).optional(),
   dates: z.array(dateCardSchema).max(3).optional(),
   tags: z.array(z.string().trim().max(40)).max(5).optional(),
+  counterTargetAt: z.string().trim().max(64).nullable().optional(),
+  counterTargetLabel: z.string().trim().max(30).optional(),
+  closingTitle: z.string().trim().max(60).optional(),
+  closingBody: z.string().max(600).optional(),
+  messages: z.array(z.string().trim().max(140)).max(3).optional(),
+  reasons: z.array(z.string().trim().max(90)).max(7).optional(),
+  lyrics: z.array(z.string().trim().max(90)).max(4).optional(),
   photoCaptions: z
     .record(z.string(), z.string().trim().max(60))
     .optional(),
@@ -60,8 +67,21 @@ export async function PATCH(
       );
     }
 
-    const { gatePassword, togetherSince, letterBody, photoCaptions, ...rest } = parsed.data;
+    const { gatePassword, togetherSince, counterTargetAt, letterBody, photoCaptions, ...rest } = parsed.data;
     const patch: Parameters<typeof updatePage>[1] = { ...rest };
+
+    if (counterTargetAt !== undefined && counterTargetAt !== null && counterTargetAt !== "") {
+      const target = new Date(counterTargetAt);
+      if (Number.isNaN(target.getTime())) {
+        return NextResponse.json(
+          { error: "التاريخ مش صحيح", fieldErrors: { counterTargetAt: "التاريخ مش صحيح" } },
+          { status: 400 }
+        );
+      }
+      patch.counterTargetAt = target.toISOString();
+    } else if (counterTargetAt === null || counterTargetAt === "") {
+      patch.counterTargetAt = null;
+    }
 
     if (togetherSince !== undefined) {
       const dt = new Date(togetherSince);

@@ -63,6 +63,49 @@ export interface PublicPhoto {
   isPlaceholder: boolean;
 }
 
+export type StorySlideKind = "photo" | "text";
+export const STORY_BG_COLORS = ["wine", "cream", "sage", "gold"] as const;
+export type StoryBgColor = (typeof STORY_BG_COLORS)[number];
+
+export const MAX_STORY_SLIDES = 12;
+export const MAX_STORY_CAPTION = 140;
+export const MAX_REPLY_CHARS = 500;
+
+export const TREE_ORNAMENT_COUNT = 7;
+export const MAX_ORNAMENT_CAPTION = 40;
+export const MAX_ORNAMENT_DATE = 24;
+
+export interface TreeOrnament {
+  position: number;
+  imageUrl: string | null; // null → the placeholder frame
+  caption: string;
+  dateLabel: string;
+}
+
+/** What the public page receives. A slide that cannot render is dropped before it gets here. */
+export interface StorySlide {
+  id: string;
+  kind: StorySlideKind;
+  imageUrl: string | null;
+  caption: string;
+  bgColor: StoryBgColor;
+}
+
+/** What the tenant admin receives. */
+export interface AdminStorySlide extends StorySlide {
+  mediaId: string | null;
+  position: number;
+}
+
+export interface ReplyItem {
+  id: string;
+  kind: "text" | "voice";
+  body: string;
+  audioUrl: string | null;
+  createdAt: string;
+  readAt: string | null;
+}
+
 export interface PublicPayload {
   gate: GateInfo;
   fromName: string;
@@ -80,6 +123,13 @@ export interface PublicPayload {
   photos: Record<PhotoSlot, PublicPhoto>;
   voiceUrl: string | null;
   musicUrl: string | null;
+  storySlides: StorySlide[];
+  treeOrnaments: TreeOrnament[];
+  closing: { title: string; body: string };
+  counter: { targetAt: string | null; label: string };
+  messages: string[];
+  reasons: string[];
+  lyrics: string[];
 }
 
 export interface AdminPhotoInfo {
@@ -115,9 +165,19 @@ export interface AdminPayload {
     tags: string[];
     voiceUrl: string | null;
     musicUrl: string | null;
+    counterTargetAt: string;
+    counterTargetLabel: string;
+    closingTitle: string;
+    closingBody: string;
+    messages: string[];
+    reasons: string[];
+    lyrics: string[];
     updatedAt: string;
   };
   photos: Record<PhotoSlot, AdminPhotoInfo>;
+  storySlides: AdminStorySlide[];
+  treeOrnaments: Array<TreeOrnament & { mediaId: string | null }>;
+  replyUnreadCount: number;
   mediaBytes: number;
   mediaQuotaBytes: number;
   storageProvider: "vercel-blob" | "database";

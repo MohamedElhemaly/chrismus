@@ -1,14 +1,25 @@
 import crypto from "crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { del, put } from "@vercel/blob";
 import { getDb } from "@/lib/db";
-import { mediaAssets, tenantPages, tenantPhotos, tenants } from "@/lib/schema";
+import {
+  mediaAssets,
+  tenantPages,
+  tenantPhotos,
+  tenantReplies,
+  tenantStorySlides,
+  tenantTreeOrnaments,
+  tenants,
+} from "@/lib/schema";
 import type { TenantId } from "@/lib/repo";
 import type { TenantStatus } from "@/lib/types";
 
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_TENANT_MEDIA_BYTES = 20 * 1024 * 1024; // 20 MB per tenant
+export const MAX_REPLY_AUDIO_BYTES = 2 * 1024 * 1024; // 2 MB, ~60 s of opus
+export const MAX_TENANT_REPLY_BYTES = 40 * 1024 * 1024; // 40 MB of visitor voice notes
+export const MAX_TENANT_REPLIES = 200;
 
 const BLOB_URL_PREFIX = "blob::";
 
@@ -73,19 +84,52 @@ export function detectAudioMime(
   if (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
     return { mimeType: "audio/aac", ext: "aac" };
   }
-  // Strict fallback: allow only exact documented audio MIME only if non-empty header check failed? No, reject unrecognized magic bytes.
+  // WebM / Matroska (browser MediaRecorder in Chrome and Android)
+  if (
+    buf[0] === 0x1a &&
+    buf[1] === 0x45 &&
+    buf[2] === 0xdf &&
+    buf[3] === 0xa3
+  ) {
+    return { mimeType: "audio/webm", ext: "webm" };
+  }
   void declaredMime;
   return null;
 }
 
+export async function replyMediaBytes(tenantId: TenantId): Promise<number> {
+  const db = getDb();
+  const rows = await db
+    .select({ mediaId: tenantReplies.mediaId })
+    .from(tenantReplies)
+    .where(eq(tenantReplies.tenantId, tenantId));
+  const ids = rows.map((row) => row.mediaId).filter((id): id is string => Boolean(id));
+  if (ids.length === 0) return 0;
+  const res = await db
+    .select({ total: sql<number>`COALESCE(SUM(${mediaAssets.sizeBytes}), 0)` })
+    .from(mediaAssets)
+    .where(and(eq(mediaAssets.tenantId, tenantId), inArray(mediaAssets.id, ids)));
+  return Number(res[0]?.total ?? 0);
+}
+
 export async function tenantMediaBytes(tenantId: TenantId): Promise<number> {
   const db = getDb();
+  const replyRows = await db
+    .select({ mediaId: tenantReplies.mediaId })
+    .from(tenantReplies)
+    .where(eq(tenantReplies.tenantId, tenantId));
+  const excluded = replyRows
+    .map((row) => row.mediaId)
+    .filter((id): id is string => Boolean(id));
+
   const res = await db
-    .select({
-      total: sql<number>`COALESCE(SUM(${mediaAssets.sizeBytes}), 0)`,
-    })
+    .select({ total: sql<number>`COALESCE(SUM(${mediaAssets.sizeBytes}), 0)` })
     .from(mediaAssets)
-    .where(eq(mediaAssets.tenantId, tenantId));
+    .where(
+      excluded.length > 0
+        ? and(eq(mediaAssets.tenantId, tenantId), notInArray(mediaAssets.id, excluded))
+        : eq(mediaAssets.tenantId, tenantId)
+    );
   return Number(res[0]?.total ?? 0);
 }
 
@@ -233,6 +277,32 @@ export async function deleteMedia(tenantId: TenantId, mediaId: string): Promise<
     .where(and(eq(tenantPhotos.tenantId, tenantId), eq(tenantPhotos.mediaId, mediaId)))
     .limit(1);
   if (photoRef.length > 0) return;
+
+  const slideRef = await db
+    .select({ id: tenantStorySlides.id })
+    .from(tenantStorySlides)
+    .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.mediaId, mediaId)))
+    .limit(1);
+  if (slideRef.length > 0) return;
+
+  const replyRef = await db
+    .select({ id: tenantReplies.id })
+    .from(tenantReplies)
+    .where(and(eq(tenantReplies.tenantId, tenantId), eq(tenantReplies.mediaId, mediaId)))
+    .limit(1);
+  if (replyRef.length > 0) return;
+
+  const ornamentRef = await db
+    .select({ position: tenantTreeOrnaments.position })
+    .from(tenantTreeOrnaments)
+    .where(
+      and(
+        eq(tenantTreeOrnaments.tenantId, tenantId),
+        eq(tenantTreeOrnaments.mediaId, mediaId)
+      )
+    )
+    .limit(1);
+  if (ornamentRef.length > 0) return;
 
   const mediaUrl = `/api/media/${mediaId}`;
   const pageRef = await db

@@ -3,16 +3,30 @@ import fs from "fs";
 import path from "path";
 import { eq } from "drizzle-orm";
 import { getDb, getSqlClient } from "../src/lib/db";
-import { mediaAssets, tenantAdmins, tenantPages, tenantPhotos, tenants } from "../src/lib/schema";
+import {
+  mediaAssets,
+  tenantAdmins,
+  tenantPages,
+  tenantPhotos,
+  tenantReplies,
+  tenantStorySlides,
+  tenantTreeOrnaments,
+  tenants,
+} from "../src/lib/schema";
 import { hashPassword, hashPasswordVersion, signToken } from "../src/lib/auth";
 import {
+  addReply,
+  addStorySlide,
   asTenantId,
   createTenant,
   deleteTenant,
   getAdminPayload,
+  getPublicPayload,
+  listReplies,
+  replaceTreeOrnament,
   updateTenant,
 } from "../src/lib/repo";
-import { getPublicMediaById, insertMedia } from "../src/lib/media";
+import { detectAudioMime, getPublicMediaById, insertMedia } from "../src/lib/media";
 import { verifyAdminTokenForSlug, verifyGateToken } from "../src/lib/session";
 import { verifyOwnerToken } from "../src/lib/owner";
 
@@ -150,6 +164,31 @@ async function main() {
       updatedAt: new Date().toISOString(),
     });
 
+    // Seed story slides, ornaments, and replies for A and B isolation checks
+    const aReplyMedia = await insertMedia(
+      tenantA.tenant.id,
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]),
+      "audio/webm",
+      "webm"
+    );
+    const bReplyMedia = await insertMedia(
+      tenantB.tenant.id,
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]),
+      "audio/webm",
+      "webm"
+    );
+    const aSlideMedia = await insertMedia(tenantA.tenant.id, VALID_JPEG, "image/jpeg", "jpg");
+    const aOrnMedia = await insertMedia(tenantA.tenant.id, VALID_JPEG, "image/jpeg", "jpg");
+    const bSlideMedia = await insertMedia(tenantB.tenant.id, VALID_JPEG, "image/jpeg", "jpg");
+    const bOrnMedia = await insertMedia(tenantB.tenant.id, VALID_JPEG, "image/jpeg", "jpg");
+
+    await addReply(tenantA.tenant.id, { kind: "voice", body: "a secret reply", mediaId: aReplyMedia.id });
+    await addReply(tenantB.tenant.id, { kind: "voice", body: "b secret reply", mediaId: bReplyMedia.id });
+    await addStorySlide(tenantA.tenant.id, { kind: "photo", mediaId: aSlideMedia.id, caption: "a slide", bgColor: "wine" });
+    await addStorySlide(tenantB.tenant.id, { kind: "photo", mediaId: bSlideMedia.id, caption: "b slide", bgColor: "cream" });
+    await replaceTreeOrnament(tenantA.tenant.id, 0, aOrnMedia.id, "a ornament", "2027");
+    await replaceTreeOrnament(tenantB.tenant.id, 0, bOrnMedia.id, "b ornament", "2027");
+
     // Construct signed tokens
     const tokA = signToken(
       { v: 1, scope: "tadmin", tid: tenantA.tenant.id, aid: tenantA.admin.id, ep: 0, exp: Date.now() + 3600_000 },
@@ -195,7 +234,7 @@ async function main() {
     );
 
     // Core library-level isolation checks (always run against real Turso/SQLite DB)
-    console.log("Running 25 isolation assertions against real database...");
+    console.log("Running 30 isolation assertions against real database...");
     assertCheck(1, "A admin token rejected for iso-b data", (await verifyAdminTokenForSlug(tokA, "iso-b")) === null);
     assertCheck(2, "A admin token rejected for iso-b PATCH page", (await verifyAdminTokenForSlug(tokA, "iso-b")) === null);
     assertCheck(3, "A admin token rejected for iso-b POST photos", (await verifyAdminTokenForSlug(tokA, "iso-b")) === null);
@@ -284,7 +323,44 @@ async function main() {
         (await verifyAdminTokenForSlug(ownerAsTenantTok, "iso-a")) === null
     );
 
-    // Check 25: owner deleteTenant removes all B rows and leaves A intact
+    // Checks 25–28: story slides, tree ornaments, replies isolation, WebM detection
+    const aReplies = await listReplies(tenantA.tenant.id);
+    const bReplies = await listReplies(tenantB.tenant.id);
+    assertCheck(
+      25,
+      "listReplies(A) never returns B rows and vice versa",
+      aReplies.length === 1 &&
+        aReplies[0]?.body === "a secret reply" &&
+        bReplies.length === 1 &&
+        bReplies[0]?.body === "b secret reply"
+    );
+
+    const pubA = await getPublicPayload(tenantA.tenant.id);
+    const pubB = await getPublicPayload(tenantB.tenant.id);
+    assertCheck(
+      26,
+      "getPublicPayload(B) never includes A storySlides or treeOrnaments",
+      pubB.storySlides.every((s) => s.caption !== "a slide" && !s.imageUrl?.includes(aSlideMedia.id)) &&
+        pubB.treeOrnaments.every((o) => o.caption !== "a ornament" && !o.imageUrl?.includes(aOrnMedia.id)) &&
+        pubA.storySlides.some((s) => s.caption === "a slide") &&
+        pubA.treeOrnaments.some((o) => o.caption === "a ornament")
+    );
+
+    assertCheck(
+      27,
+      "getPublicPayload never contains replies",
+      !("replies" in pubA) && !("replies" in pubB)
+    );
+
+    const webmBuf = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81]);
+    const detectedWebm = detectAudioMime(webmBuf, "audio/webm");
+    assertCheck(
+      28,
+      "detectAudioMime accepts WebM magic bytes",
+      detectedWebm?.mimeType === "audio/webm" && detectedWebm?.ext === "webm"
+    );
+
+    // Check 29: owner deleteTenant removes all B rows (incl. stories/replies/ornaments) and leaves A intact
     await deleteTenant(tenantB.tenant.id);
     const bId = tenantB.tenant.id;
     tenantB = null;
@@ -293,16 +369,32 @@ async function main() {
     const bPhotosLeft = await db.select().from(tenantPhotos).where(eq(tenantPhotos.tenantId, bId));
     const bPagesLeft = await db.select().from(tenantPages).where(eq(tenantPages.tenantId, bId));
     const bAdminsLeft = await db.select().from(tenantAdmins).where(eq(tenantAdmins.tenantId, bId));
+    const bStoriesLeft = await db.select().from(tenantStorySlides).where(eq(tenantStorySlides.tenantId, bId));
+    const bRepliesLeft = await db.select().from(tenantReplies).where(eq(tenantReplies.tenantId, bId));
+    const bOrnsLeft = await db.select().from(tenantTreeOrnaments).where(eq(tenantTreeOrnaments.tenantId, bId));
     const aStill = await db.select().from(tenants).where(eq(tenants.id, tenantA.tenant.id));
+    const aRepliesStill = await listReplies(tenantA.tenant.id);
     assertCheck(
-      25,
-      "deleteTenant cascades B completely and leaves A intact",
+      29,
+      "deleteTenant cascades B (incl. stories, replies, ornaments, media) and leaves A intact",
       bLeft.length === 0 &&
         bMediaLeft.length === 0 &&
         bPhotosLeft.length === 0 &&
         bPagesLeft.length === 0 &&
         bAdminsLeft.length === 0 &&
-        aStill.length === 1
+        bStoriesLeft.length === 0 &&
+        bRepliesLeft.length === 0 &&
+        bOrnsLeft.length === 0 &&
+        aStill.length === 1 &&
+        aRepliesStill.length === 1
+    );
+
+    assertCheck(
+      30,
+      "A media assets remain intact after deleting B",
+      (await getPublicMediaById(aReplyMedia.id)) !== null &&
+        (await getPublicMediaById(aSlideMedia.id)) !== null &&
+        (await getPublicMediaById(aOrnMedia.id)) !== null
     );
   } finally {
     if (orphanId) {

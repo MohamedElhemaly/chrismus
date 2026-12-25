@@ -2,8 +2,8 @@
 
 One Next.js 16 (App Router) deployment, one Turso (libSQL) database, many isolated client gift pages:
 
-- `/t/<slug>` — Client's public 7-beat «شجرتنا» experience (soft password gate, tree, pixel-art tulip bouquet, sealed envelope, word-by-word letter, scratch-off polaroids, dated cards, live Arabic-Indic counter, tags, voice note).
-- `/t/<slug>/admin` — Client's own 8-tab Arabic RTL editor, isolated strictly by session cookie (`sg_admin`).
+- `/t/<slug>` — Client's public 13-beat «شجرتنا» experience (soft password gate, message bubbles, tree with 7 photo ornaments, code lines, pixel-art tulip bouquet, interactive petals, sealed envelope, mailbox flight, word-by-word letter, song/lyrics card, scratch-off polaroids, dated cards, flying letters, live countdown/elapsed Arabic-Indic counter, tags, voice note, reply box, share card, closing message, and full-screen story player).
+- `/t/<slug>/admin` — Client's own 12-tab Arabic RTL editor, isolated strictly by session cookie (`sg_admin`).
 - `/owner` (`/owner/login`) — Owner-only clients panel for creating, renaming, reslugging, pausing/resuming, resetting passwords, and deleting clients.
 - `/` — Redirects to `DEFAULT_TENANT_SLUG` when set, otherwise shows a clean "link incomplete" card (no public directory, no signup).
 
@@ -29,7 +29,15 @@ Set these in `.env.local` locally and in **Vercel → Project Settings → Envir
 - `npm run db:migrate` — Idempotently creates/updates the multi-tenant tables in Turso (never drops existing tables, never seeds a tenant).
 - `npm run sadmin:hash -- --password='...'` — Prints one `scrypt:salt:hex` hash line for `SUPER_ADMIN_PASSWORD_HASH`.
 - `npm run tenant:create -- --slug=sara --name="سارة" --username=sara [--password=...] [--gate=2027]` — CLI fallback for creating a tenant using the shared `createTenant()` function.
-- `npm run check:isolation` — Verifies static import boundaries plus all 25 tenant/owner isolation checks against the real database.
+- `npm run check:isolation` — Verifies static import boundaries plus all 30 tenant/owner isolation checks against the real database.
+
+## 13-Beat Upgrade & Schema Additions
+
+On existing databases, run `npm run db:migrate` after pulling to add:
+
+- **3 new tables:** `tenant_story_slides` (Instagram-style story slides), `tenant_replies` (gate-guarded visitor text/voice replies with separate 40 MB voice quota and 200 reply cap), and `tenant_tree_ornaments` (7 gold-framed tree photo ornaments).
+- **7 new `tenant_pages` columns:** `counter_target_at`, `counter_target_label`, `closing_title`, `closing_body`, `messages_json`, `reasons_json`, and `lyrics_json`.
+- **4 new tenant admin tabs** in `/t/<slug>/admin`: **الشجرة** (7 ornaments), **الاستوري** (story slides), **الردود** (replies inbox with unread badge), and **المشاهد** (scene text lists), plus countdown target and closing message fields in **النصوص**.
 
 ## Setup & Deployment Checklist
 

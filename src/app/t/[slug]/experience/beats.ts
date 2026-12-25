@@ -1,4 +1,4 @@
-import type { GateInfo, PublicPayload } from "@/lib/types";
+import type { GateInfo, PublicPayload, TreeOrnament } from "@/lib/types";
 
 export interface BeatsConfig {
   slug: string;
@@ -18,43 +18,99 @@ function toArabicRaw(n: number): string {
   return String(n).replace(/\d/g, (d) => ARABIC_DIGITS[Number(d)] ?? d);
 }
 
-const ORNAMENTS = [
-  {
-    id: "red",
-    label: "كورة حمراء",
-    svg: `<svg viewBox="0 0 36 36" width="32" height="32"><rect x="14" y="4" width="8" height="5" rx="1.5" fill="#D8B26A"/><circle cx="18" cy="21" r="12" fill="#C9425F"/><ellipse cx="14" cy="16" rx="4" ry="2.6" transform="rotate(-25 14 16)" fill="rgba(255,255,255,.48)"/></svg>`,
-  },
-  {
-    id: "cream",
-    label: "كورة كريمي",
-    svg: `<svg viewBox="0 0 36 36" width="32" height="32"><rect x="14" y="4" width="8" height="5" rx="1.5" fill="#B9903F"/><circle cx="18" cy="21" r="12" fill="#F6EBD7" stroke="#D8B26A" stroke-width="1"/><path d="M8,21 Q18,27 28,21" fill="none" stroke="#D8B26A" stroke-width="1.8"/><ellipse cx="14" cy="16" rx="3.8" ry="2.4" transform="rotate(-25 14 16)" fill="rgba(255,255,255,.7)"/></svg>`,
-  },
-  {
-    id: "sage",
-    label: "كورة سيج",
-    svg: `<svg viewBox="0 0 36 36" width="32" height="32"><rect x="14" y="4" width="8" height="5" rx="1.5" fill="#D8B26A"/><circle cx="18" cy="21" r="12" fill="#8C9E7E"/><ellipse cx="14" cy="16" rx="4" ry="2.6" transform="rotate(-25 14 16)" fill="rgba(255,255,255,.4)"/></svg>`,
-  },
-  {
-    id: "star",
-    label: "نجمة دهبي",
-    svg: `<svg viewBox="0 0 36 36" width="32" height="32"><polygon points="18,3 22,13 33,14 24.5,21 27,32 18,26 9,32 11.5,21 3,14 14,13" fill="#F1DCA6" stroke="#B9903F" stroke-width="1.2"/></svg>`,
-  },
-  {
-    id: "flake",
-    label: "ندفة ثلج",
-    svg: `<svg viewBox="0 0 36 36" width="30" height="30"><g stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="4" x2="18" y2="32"/><line x1="6" y1="11" x2="30" y2="25"/><line x1="30" y1="11" x2="6" y2="25"/></g><circle cx="18" cy="18" r="3.5" fill="#F1DCA6"/></svg>`,
-  },
-  {
-    id: "gift",
-    label: "هدية صغيرة",
-    svg: `<svg viewBox="0 0 36 36" width="30" height="30"><rect x="6" y="13" width="24" height="17" rx="2.5" fill="#A61B2B"/><rect x="5" y="11" width="26" height="5" rx="1.5" fill="#C9425F"/><rect x="16" y="11" width="4" height="19" fill="#F1DCA6"/><path d="M18,11 C12,5 9,10 15,11 Z M18,11 C24,5 27,10 21,11 Z" fill="#D8B26A"/></svg>`,
-  },
-  {
-    id: "holly",
-    label: "ورق هولي",
-    svg: `<svg viewBox="0 0 36 36" width="32" height="32"><ellipse cx="12" cy="20" rx="8" ry="5" transform="rotate(-24 12 20)" fill="#587C50"/><ellipse cx="24" cy="20" rx="8" ry="5" transform="rotate(24 24 20)" fill="#43633D"/><circle cx="16" cy="20" r="3.2" fill="#C9425F"/><circle cx="20" cy="20" r="3.2" fill="#A61B2B"/><circle cx="18" cy="16" r="3.2" fill="#E2788E"/></svg>`,
-  },
+const ORNAMENT_IDS = [
+  "orn_1", "orn_2", "orn_3", "orn_4", "orn_5", "orn_6", "orn_7",
+] as const;
+
+type FrameShape = "round" | "heart" | "scallop";
+const FRAME_SHAPES: FrameShape[] = [
+  "round", "heart", "scallop", "round", "heart", "scallop", "round",
 ];
+
+function scallopPath(cx = 50, cy = 50, r = 40, lobes = 12): string {
+  const step = (Math.PI * 2) / lobes;
+  let d = "";
+  for (let i = 0; i < lobes; i++) {
+    const a0 = i * step - Math.PI / 2;
+    const a1 = a0 + step;
+    const x0 = cx + r * Math.cos(a0);
+    const y0 = cy + r * Math.sin(a0);
+    const x1 = cx + r * Math.cos(a1);
+    const y1 = cy + r * Math.sin(a1);
+    if (i === 0) d += `M${x0.toFixed(2)},${y0.toFixed(2)}`;
+    d += ` A${(r * 0.55).toFixed(2)},${(r * 0.55).toFixed(2)} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
+  }
+  return `${d} Z`;
+}
+
+const FRAME_PATHS: Record<FrameShape, string> = {
+  round: "M6,50 A44,44 0 1 1 94,50 A44,44 0 1 1 6,50 Z",
+  heart:
+    "M50,88 C46,84 12,60 12,38 C12,22 25,15 35,20 C41,23 46,28 50,34 C54,28 59,23 65,20 C75,15 88,22 88,38 C88,60 54,84 50,88 Z",
+  scallop: scallopPath(),
+};
+
+let frameSeq = 0;
+
+function buildFrame(ornament: TreeOrnament, shape: FrameShape): HTMLElement {
+  frameSeq += 1;
+  const clipId = `orn-clip-${frameSeq}`;
+  const ns = "http://www.w3.org/2000/svg";
+
+  const piece = document.createElement("span");
+  piece.className = "orn-piece";
+
+  const hook = document.createElement("span");
+  hook.className = "orn-hook";
+  hook.setAttribute("aria-hidden", "true");
+
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("class", "orn-frame");
+  svg.setAttribute("aria-hidden", "true");
+
+  const defs = document.createElementNS(ns, "defs");
+  const clip = document.createElementNS(ns, "clipPath");
+  clip.setAttribute("id", clipId);
+  const shapePath = document.createElementNS(ns, "path");
+  shapePath.setAttribute("d", FRAME_PATHS[shape]);
+  clip.appendChild(shapePath);
+  defs.appendChild(clip);
+  svg.appendChild(defs);
+
+  if (ornament.imageUrl) {
+    const image = document.createElementNS(ns, "image");
+    image.setAttribute("href", ornament.imageUrl);
+    image.setAttribute("x", "4");
+    image.setAttribute("y", "4");
+    image.setAttribute("width", "92");
+    image.setAttribute("height", "92");
+    image.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    image.setAttribute("clip-path", `url(#${clipId})`);
+    svg.appendChild(image);
+  } else {
+    const fill = document.createElementNS(ns, "path");
+    fill.setAttribute("d", FRAME_PATHS[shape]);
+    fill.setAttribute("class", "orn-frame-empty");
+    svg.appendChild(fill);
+    const icon = document.createElementNS(ns, "path");
+    icon.setAttribute(
+      "d",
+      "M34 42 H66 V64 H34 Z M40 58 L46 51 L51 56 L55 52 L60 58 M44 47 A2 2 0 1 0 44.1 47"
+    );
+    icon.setAttribute("class", "orn-frame-icon");
+    svg.appendChild(icon);
+  }
+
+  const rim = document.createElementNS(ns, "path");
+  rim.setAttribute("d", FRAME_PATHS[shape]);
+  rim.setAttribute("class", "orn-frame-rim");
+  svg.appendChild(rim);
+
+  piece.appendChild(hook);
+  piece.appendChild(svg);
+  return piece;
+}
 
 const ANCHORS = [
   { x: 50, y: 27 },
@@ -309,20 +365,26 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
       on(musicEl, "playing", () => {
         musicPill.classList.add("playing");
         musicPill.classList.remove("is-muted");
+        musicPill.setAttribute("aria-pressed", "true");
       });
       on(musicEl, "pause", () => {
         musicPill.classList.remove("playing");
         musicPill.classList.add("is-muted");
+        musicPill.setAttribute("aria-pressed", "false");
       });
       on(musicPill, "click", () => {
         if (!musicAvailable) return;
         if (musicEl.paused) {
           musicEl
             .play()
-            .then(() => Store.set("audio", true))
+            .then(() => {
+              musicPill.setAttribute("aria-pressed", "true");
+              Store.set("audio", true);
+            })
             .catch(() => musicPill.classList.add("is-hidden-missing"));
         } else {
           musicEl.pause();
+          musicPill.setAttribute("aria-pressed", "false");
           Store.set("audio", false);
         }
       });
@@ -359,17 +421,35 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
   }
 
   const startMusicIfAllowed = () => {
-    if (!musicEl || !musicPill || !musicAvailable || reducedMotion) return;
+    if (!musicEl || !musicPill || !musicAvailable) return;
     musicEl
       .play()
       .then(() => {
         musicPill.classList.add("visible", "playing");
+        musicPill.classList.remove("is-muted");
+        musicPill.setAttribute("aria-pressed", "true");
         Store.set("audio", true);
       })
       .catch(() => {
         if (musicEl.error) musicPill.classList.add("is-hidden-missing");
       });
   };
+
+  // Shared cue helper (auto-removes after 12 seconds)
+  const cues: HTMLElement[] = [];
+  const showCue = (host: HTMLElement, label: string) => {
+    const el = document.createElement("span");
+    el.className = "cue";
+    el.textContent = label;
+    host.appendChild(el);
+    cues.push(el);
+    appendedNodes.push(el);
+    return el;
+  };
+  const hideCue = (el: HTMLElement | null) => {
+    if (el && el.parentElement) el.remove();
+  };
+  safeTimeout(() => cues.forEach((el) => el.remove()), 12000);
 
   // ========= GATE (SERVER-VERIFIED) =========
   const gateSection = document.getElementById("beat-gate");
@@ -462,9 +542,23 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
     };
   }
 
-  // Start music only if user had just unlocked via gesture? Browser allows play if gesture happened recently
-  if (Store.get("audio", false) && !reducedMotion) {
-    startMusicIfAllowed();
+  // Start music on the first gesture anywhere unless muted on this device.
+  const storedAudio = Store.get<boolean | null>("audio", null);
+  if (musicAvailable && storedAudio !== false && !reducedMotion) {
+    const startOnFirstGesture = () => {
+      startMusicIfAllowed();
+      window.removeEventListener("pointerdown", startOnFirstGesture, true);
+      window.removeEventListener("keydown", startOnFirstGesture, true);
+      window.removeEventListener("touchstart", startOnFirstGesture, true);
+    };
+    window.addEventListener("pointerdown", startOnFirstGesture, true);
+    window.addEventListener("keydown", startOnFirstGesture, true);
+    window.addEventListener("touchstart", startOnFirstGesture, true);
+    cleanups.push(() => {
+      window.removeEventListener("pointerdown", startOnFirstGesture, true);
+      window.removeEventListener("keydown", startOnFirstGesture, true);
+      window.removeEventListener("touchstart", startOnFirstGesture, true);
+    });
   }
 
   // ========= BEAT 2: DECORATE TREE =========
@@ -495,8 +589,89 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
       treeLights.appendChild(d);
     });
 
-    const placedMap: Record<string, number> = { ...Store.get<Record<string, number>>("ornaments", {}) };
+    const ornaments = payload.treeOrnaments;
+    const validIds = new Set<string>(ORNAMENT_IDS);
+
+    // Drop legacy felt-bauble ids stored by older visitors
+    const stored = Store.get<Record<string, number>>("ornaments", {});
+    const placedMap: Record<string, number> = {};
+    for (const [id, anchorIdx] of Object.entries(stored)) {
+      if (
+        validIds.has(id) &&
+        Number.isInteger(anchorIdx) &&
+        anchorIdx >= 0 &&
+        anchorIdx < ANCHORS.length
+      ) {
+        placedMap[id] = anchorIdx;
+      }
+    }
     let treeCompletedFired = Object.keys(placedMap).length >= 7;
+
+    const openMemory = (ornament: TreeOrnament) => {
+      const overlay = document.createElement("div");
+      overlay.id = "orn-popup";
+      overlay.className = "orn-popup";
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-modal", "true");
+      overlay.setAttribute("aria-label", ornament.caption || "ذكرى");
+
+      const card = document.createElement("div");
+      card.className = "orn-popup-card";
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "orn-popup-close";
+      closeBtn.setAttribute("aria-label", "اقفل");
+      closeBtn.textContent = "×";
+
+      const frame = document.createElement("div");
+      frame.className = "orn-popup-frame";
+      if (ornament.imageUrl) {
+        const img = document.createElement("img");
+        img.src = ornament.imageUrl;
+        img.alt = ornament.caption || "";
+        frame.appendChild(img);
+      } else {
+        frame.appendChild(buildFrame({ ...ornament, imageUrl: null }, "round"));
+      }
+
+      const caption = document.createElement("p");
+      caption.className = "orn-popup-caption";
+      caption.textContent = ornament.caption || "ذكرى";
+
+      card.appendChild(closeBtn);
+      card.appendChild(frame);
+      card.appendChild(caption);
+
+      if (ornament.dateLabel) {
+        const date = document.createElement("p");
+        date.className = "orn-popup-date";
+        date.textContent = ornament.dateLabel;
+        card.appendChild(date);
+      }
+
+      overlay.appendChild(card);
+      root.appendChild(overlay);
+      appendedNodes.push(overlay);
+
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      };
+      const close = () => {
+        overlay.remove();
+        document.removeEventListener("keydown", onKey);
+      };
+      on(closeBtn, "click", close);
+      on(overlay, "click", (e: Event) => {
+        if (e.target === overlay) close();
+      });
+      document.addEventListener("keydown", onKey);
+      cleanups.push(() => document.removeEventListener("keydown", onKey));
+      closeBtn.focus({ preventScroll: true });
+    };
 
     const updateTreeUI = (justFinished = false) => {
       const count = Object.keys(placedMap).length;
@@ -510,14 +685,21 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
 
       treePlaced.textContent = "";
       Object.entries(placedMap).forEach(([id, anchorIdx]) => {
-        const orn = ORNAMENTS.find((o) => o.id === id);
+        const position = ORNAMENT_IDS.indexOf(id as (typeof ORNAMENT_IDS)[number]);
+        const ornament = ornaments[position];
         const anchor = ANCHORS[anchorIdx];
-        if (!orn || !anchor) return;
-        const el = document.createElement("div");
+        if (!ornament || !anchor) return;
+        const el = document.createElement("button");
+        el.type = "button";
         el.className = "placed-orn";
         el.style.left = `${anchor.x}%`;
         el.style.top = `${anchor.y}%`;
-        el.innerHTML = orn.svg;
+        el.setAttribute(
+          "aria-label",
+          ornament.caption ? `افتح ذكرى ${ornament.caption}` : "افتح الصورة"
+        );
+        el.appendChild(buildFrame(ornament, FRAME_SHAPES[position] ?? "round"));
+        on(el, "click", () => openMemory(ornament));
         treePlaced.appendChild(el);
       });
 
@@ -574,13 +756,25 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
     };
 
     ornTray.textContent = "";
-    ORNAMENTS.forEach((orn) => {
+    ornaments.forEach((ornament) => {
+      const position = ornament.position;
+      const shape = FRAME_SHAPES[position] ?? "round";
+      const ornId = ORNAMENT_IDS[position];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "orn-item";
-      btn.dataset.id = orn.id;
-      btn.setAttribute("aria-label", `إضافة ${orn.label} للشجرة`);
-      btn.innerHTML = `${orn.svg}<span>${orn.label}</span>`;
+      btn.dataset.id = ornId;
+      btn.setAttribute(
+        "aria-label",
+        ornament.caption ? `علّق ${ornament.caption} على الشجرة` : "علّق صورة على الشجرة"
+      );
+      btn.appendChild(buildFrame(ornament, shape));
+      if (ornament.caption) {
+        const label = document.createElement("span");
+        label.className = "orn-label";
+        label.textContent = ornament.caption;
+        btn.appendChild(label);
+      }
 
       let startX = 0;
       let startY = 0;
@@ -589,7 +783,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
 
       on(btn, "pointerdown", (ev: Event) => {
         const e = ev as PointerEvent;
-        if (orn.id in placedMap) return;
+        if (ornId in placedMap) return;
         startX = e.clientX;
         startY = e.clientY;
         dragging = false;
@@ -602,7 +796,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
           dragging = true;
           ghost = document.createElement("div");
           ghost.className = "orn-ghost";
-          ghost.innerHTML = orn.svg;
+          ghost.appendChild(buildFrame(ornament, shape));
           root.appendChild(ghost);
           appendedNodes.push(ghost);
         }
@@ -618,7 +812,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
           ghost = null;
         }
         if (!dragging) {
-          placeOrnament(orn.id, null, null);
+          placeOrnament(ornId, null, null);
         } else {
           const r = treeStage.getBoundingClientRect();
           if (
@@ -627,7 +821,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
             e.clientY >= r.top - 16 &&
             e.clientY <= r.bottom + 16
           ) {
-            placeOrnament(orn.id, e.clientX, e.clientY);
+            placeOrnament(ornId, e.clientX, e.clientY);
           }
         }
         dragging = false;
@@ -655,6 +849,11 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
   let bouquetPlayed = false;
   let bouquetDone = false;
   let bouquetMissing = false;
+  let bouquetQueue = 0;
+  let bouquetBoost = 0;
+
+  const bouquetStage = document.getElementById("bouquet-stage");
+  const bouquetCue = bouquetStage ? showCue(bouquetStage, "دوس على البوكيه") : null;
 
   if (bouquetImg && bouquetCanvas && bouquetFallback) {
     on(bouquetImg, "error", () => {
@@ -728,7 +927,8 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
       if (disposed) return;
       const elapsed = now - startTime;
       const t = Math.min(1, elapsed / DURATION);
-      const speedFactor = 6 + (90 - 6) * (1 - Math.pow(1 - t, 2));
+      const speedFactor = 6 + (90 - 6) * (1 - Math.pow(1 - t, 2)) + bouquetBoost * 20;
+      bouquetBoost *= 0.92;
       const targetCursor =
         t >= 1
           ? cells.length
@@ -779,6 +979,29 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
     rafIds.push(bouquetRaf);
   };
 
+  const queueBouquet = () => {
+    if (bouquetPlayed || bouquetDone || bouquetMissing || bouquetQueue) return;
+    bouquetQueue = safeTimeout(() => {
+      bouquetQueue = 0;
+      runBouquetBuild();
+    }, 2200);
+  };
+
+  if (bouquetStage) {
+    on(bouquetStage, "pointerdown", () => {
+      if (bouquetQueue) {
+        window.clearTimeout(bouquetQueue);
+        bouquetQueue = 0;
+      }
+      hideCue(bouquetCue);
+      if (!bouquetPlayed) {
+        runBouquetBuild();
+        return;
+      }
+      if (!bouquetDone) bouquetBoost = Math.min(7, bouquetBoost + 1.8);
+    });
+  }
+
   // ========= BEAT 4: ENVELOPE + 3 STAMPS =========
   const stampSlotsEl = document.getElementById("stamp-slots");
   const stampTrayEl = document.getElementById("stamp-tray");
@@ -789,10 +1012,17 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
 
   if (stampSlotsEl && stampTrayEl && envCountEl && sealBtn && envelopeWrap && envWaxSeal) {
     let chosenStamps = Store.get<string[]>("stamps", []).slice(0, 3);
+    const envLabels = document.getElementById("env-labels");
+    const setEnvStep = (step: "stamps" | "seal") => {
+      envLabels?.querySelectorAll<HTMLElement>("span").forEach((span) => {
+        span.classList.toggle("is-active", span.dataset.step === step);
+      });
+    };
 
     const renderEnvelope = () => {
       envCountEl.textContent = `${toArabicRaw(chosenStamps.length)} من ٣`;
       sealBtn.disabled = chosenStamps.length < 3;
+      setEnvStep(chosenStamps.length >= 3 ? "seal" : "stamps");
 
       stampSlotsEl.textContent = "";
       for (let i = 0; i < 3; i++) {
@@ -950,20 +1180,56 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
     });
   }
 
-  let letterPlayed = false;
-  const playLetter = () => {
-    if (letterPlayed || !letterWaxSeal) return;
-    letterPlayed = true;
-    if (reducedMotion) {
-      letterWaxSeal.classList.add("pressed");
-      return;
-    }
-    wordSpans.forEach((sp, i) => {
-      safeTimeout(() => sp.classList.add("in"), i * 60);
+  const letterWrap = document.querySelector<HTMLElement>(".letter-card-wrap");
+  const letterParas = Array.from(letterBodyEl?.querySelectorAll("p") ?? []);
+  let letterStage = 0;
+  let letterPulled = false;
+  let letterIdle = 0;
+  const letterCue = letterWrap ? showCue(letterWrap, "اسحب الخطاب") : null;
+
+  const writeParagraph = (index: number) => {
+    const para = letterParas[index];
+    if (!para) return;
+    const words = Array.from(para.querySelectorAll<HTMLSpanElement>(".letter-word"));
+    words.forEach((sp, i) => {
+      safeTimeout(() => sp.classList.add("in"), i * (reducedMotion ? 0 : 22));
     });
-    const sealDelay = Math.min(2600, wordSpans.length * 60 + 220);
-    safeTimeout(() => letterWaxSeal.classList.add("pressed"), sealDelay);
   };
+
+  const armLetterIdle = () => {
+    if (letterIdle) window.clearTimeout(letterIdle);
+    if (letterStage >= letterParas.length) return;
+    letterIdle = window.setTimeout(() => {
+      if (disposed) return;
+      writeParagraph(letterStage);
+      letterStage += 1;
+      if (letterStage >= letterParas.length) {
+        safeTimeout(() => letterWaxSeal?.classList.add("pressed"), 500);
+        return;
+      }
+      armLetterIdle();
+    }, 3000);
+    timers.push(letterIdle);
+  };
+
+  if (letterWrap) {
+    on(letterWrap, "pointerdown", () => {
+      hideCue(letterCue);
+      if (!letterPulled) {
+        letterPulled = true;
+        letterWrap.classList.add("pulled");
+      }
+      if (letterStage >= letterParas.length) return;
+      if (letterIdle) window.clearTimeout(letterIdle);
+      writeParagraph(letterStage);
+      letterStage += 1;
+      if (letterStage >= letterParas.length) {
+        safeTimeout(() => letterWaxSeal?.classList.add("pressed"), 500);
+        return;
+      }
+      armLetterIdle();
+    });
+  }
 
   // ========= BEAT 6: MEMORIES + SCRATCH POLAROID B =========
   const datesListEl = document.getElementById("dates-list");
@@ -993,6 +1259,9 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
       dot.textContent = "♥";
 
       card.append(cap, title, dateEl, dot);
+      on(card, "click", () => {
+        card.classList.add("opened");
+      });
       datesListEl.appendChild(card);
     });
   }
@@ -1097,6 +1366,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
 
     on(scratchCanvas, "pointerdown", (ev: Event) => {
       const e = ev as PointerEvent;
+      document.getElementById("pol-b-frame")?.classList.add("touched");
       isScratching = true;
       scratchCanvas.setPointerCapture(e.pointerId);
       scratchAt(e.clientX, e.clientY);
@@ -1122,16 +1392,40 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
     }
   }
 
-  // ========= BEAT 7: TAGS + COUNTER + STORY =========
+  // ========= BEAT 13: TAGS + COUNTER (STORY handled by StoryPlayer) =========
   const kraftRow = document.getElementById("kraft-row");
   if (kraftRow) {
     kraftRow.textContent = "";
+    let tagCue: HTMLElement | null = null;
+    const stampTag = (btn: HTMLButtonElement) => {
+      if (tagCue) {
+        hideCue(tagCue);
+        tagCue = null;
+      }
+      if (btn.classList.contains("stamped")) return;
+      btn.classList.add("stamped");
+      const heart = document.createElement("span");
+      heart.className = "kraft-heart";
+      heart.setAttribute("aria-hidden", "true");
+      heart.textContent = "♥";
+      btn.appendChild(heart);
+      const all = kraftRow.querySelectorAll(".kraft-tag.stamped").length;
+      const total = kraftRow.querySelectorAll(".kraft-tag").length;
+      if (all > 0 && all === total) {
+        const r = kraftRow.getBoundingClientRect();
+        spawnPetals(r.left + r.width / 2, r.top + r.height / 2, 14);
+      }
+    };
     payload.tags.slice(0, 3).forEach((t, i) => {
-      const el = document.createElement("div");
+      const el = document.createElement("button");
+      el.type = "button";
       el.className = "kraft-tag";
       el.style.setProperty("--dur", `${4.4 + i * 0.55}s`);
       el.style.setProperty("--delay", `${-i * 0.7}s`);
+      el.setAttribute("aria-label", `اختم التاج: ${t}`);
       el.textContent = t;
+      on(el, "click", () => stampTag(el));
+      if (i === 0) tagCue = showCue(el, "دوس");
       kraftRow.appendChild(el);
     });
   }
@@ -1154,25 +1448,38 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
   const cHours = document.getElementById("c-hours");
   const cMins = document.getElementById("c-mins");
   const cSecs = document.getElementById("c-secs");
+  const counterLabel = document.getElementById("counter-label");
   const startMs = new Date(payload.togetherSince).getTime();
+  const targetMs = payload.counter.targetAt ? new Date(payload.counter.targetAt).getTime() : NaN;
+  const hasTarget = Number.isFinite(targetMs);
 
   const updateCounter = () => {
-    if (!cDays || !cHours || !cMins || !cSecs || Number.isNaN(startMs)) return;
-    const diffSec = Math.floor(Math.abs(Date.now() - startMs) / 1000);
+    if (!cDays || !cHours || !cMins || !cSecs) return;
+    const now = Date.now();
+    const anchorMs = hasTarget ? targetMs : startMs;
+    if (Number.isNaN(anchorMs)) return;
+    const before = hasTarget && now < targetMs;
+    const diffSec = Math.floor(Math.abs(now - anchorMs) / 1000);
     cDays.textContent = toArabic(Math.floor(diffSec / 86400), 2);
     cHours.textContent = toArabic(Math.floor((diffSec % 86400) / 3600), 2);
     cMins.textContent = toArabic(Math.floor((diffSec % 3600) / 60), 2);
     cSecs.textContent = toArabic(diffSec % 60, 2);
+
+    if (counterLabel) {
+      const name = payload.counter.label || "اليوم";
+      counterLabel.textContent = hasTarget
+        ? before
+          ? `فاضل على ${name}`
+          : `${name} عدّى`
+        : "";
+      counterLabel.classList.toggle("is-before", before);
+    }
+    document.getElementById("beat-close")?.classList.toggle("counting-down", before);
   };
   updateCounter();
   safeInterval(updateCounter, 1000);
 
-  const storyBtn = document.getElementById("story-btn");
-  on(storyBtn, "click", () => {
-    window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-  });
-
-  // ========= INTERSECTION OBSERVERS =========
+  // ========= INTERSECTION OBSERVERS & TRANSITIONS =========
   const sectionPlayed = new Set<string>();
   const beatObserver = new IntersectionObserver(
     (entries) => {
@@ -1183,7 +1490,7 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
         }
         if (sec.id === "beat-bouquet") {
           if (entry.isIntersecting && !bouquetDone) {
-            runBouquetBuild();
+            queueBouquet();
           } else if (!entry.isIntersecting && bouquetRaf && !bouquetDone) {
             cancelAnimationFrame(bouquetRaf);
             bouquetRaf = null;
@@ -1193,14 +1500,61 @@ export function initBeats(root: HTMLElement, cfg: BeatsConfig): () => void {
         if (entry.isIntersecting && !sectionPlayed.has(sec.id)) {
           sectionPlayed.add(sec.id);
           sec.querySelectorAll(".reveal").forEach((el) => el.classList.add("in-view"));
-          if (sec.id === "beat-letter") playLetter();
+          if (sec.id === "beat-letter") armLetterIdle();
+          if (sec.id !== "beat-envelope" && sec.id !== "beat-bouquet") {
+            beatObserver.unobserve(sec);
+          }
         }
       }
     },
-    { threshold: 0.35 }
+    { threshold: 0.18, rootMargin: "0px 0px -8% 0px" }
   );
   observers.push(beatObserver);
   root.querySelectorAll("section.beat").forEach((sec) => beatObserver.observe(sec));
+
+  // Soft dissolve accent opacity per beat
+  const dissolveObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const sec = entry.target as HTMLElement;
+        sec.style.setProperty("--beat-in", entry.intersectionRatio.toFixed(3));
+      }
+    },
+    { threshold: [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1] }
+  );
+  observers.push(dissolveObserver);
+  root.querySelectorAll("section.beat").forEach((sec) => dissolveObserver.observe(sec));
+
+  // Soft parallax on big centerpiece elements (never #envelope-wrap)
+  const parallaxItems = [
+    { el: document.getElementById("tree-stage"), depth: 0.07 },
+    { el: document.getElementById("bouquet-stage"), depth: 0.05 },
+    { el: document.querySelector<HTMLElement>(".letter-card-wrap"), depth: 0.04 },
+    { el: document.querySelector<HTMLElement>(".polaroids-stack"), depth: 0.04 },
+  ].filter((item): item is { el: HTMLElement; depth: number } => Boolean(item.el));
+
+  if (!reducedMotion && parallaxItems.length > 0) {
+    let ticking = false;
+    const applyParallax = () => {
+      ticking = false;
+      const vh = window.innerHeight;
+      for (const item of parallaxItems) {
+        const rect = item.el.getBoundingClientRect();
+        if (rect.bottom < -160 || rect.top > vh + 160) continue;
+        const center = rect.top + rect.height / 2 - vh / 2;
+        const shift = Math.max(-24, Math.min(24, -center * item.depth));
+        item.el.style.setProperty("--py", `${shift.toFixed(1)}px`);
+      }
+    };
+    const onParallaxScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(applyParallax);
+    };
+    on(window, "scroll", onParallaxScroll, { passive: true });
+    on(window, "resize", onParallaxScroll, { passive: true });
+    applyParallax();
+  }
 
   const cardObserver = new IntersectionObserver(
     (entries) => {

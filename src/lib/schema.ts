@@ -58,6 +58,13 @@ export const tenantPages = sqliteTable("tenant_pages", {
   tagsJson: text("tags_json").notNull().default("[]"),
   voiceUrl: text("voice_url"),
   musicUrl: text("music_url"),
+  counterTargetAt: text("counter_target_at"),
+  counterTargetLabel: text("counter_target_label").notNull().default(""),
+  closingTitle: text("closing_title").notNull().default(""),
+  closingBody: text("closing_body").notNull().default(""),
+  messagesJson: text("messages_json").notNull().default("[]"),
+  reasonsJson: text("reasons_json").notNull().default("[]"),
+  lyricsJson: text("lyrics_json").notNull().default("[]"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -73,6 +80,55 @@ export const tenantPhotos = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [primaryKey({ columns: [table.tenantId, table.slot] })]
+);
+
+export const tenantStorySlides = sqliteTable(
+  "tenant_story_slides",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    kind: text("kind").notNull().default("photo"),
+    mediaId: text("media_id"),
+    caption: text("caption").notNull().default(""),
+    bgColor: text("bg_color").notNull().default("wine"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [index("idx_story_tenant").on(table.tenantId, table.position)]
+);
+
+export const tenantReplies = sqliteTable(
+  "tenant_replies",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("text"),
+    body: text("body").notNull().default(""),
+    mediaId: text("media_id"),
+    createdAt: text("created_at").notNull(),
+    readAt: text("read_at"),
+  },
+  (table) => [index("idx_replies_tenant").on(table.tenantId, table.createdAt)]
+);
+
+export const tenantTreeOrnaments = sqliteTable(
+  "tenant_tree_ornaments",
+  {
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    mediaId: text("media_id"),
+    caption: text("caption").notNull().default(""),
+    dateLabel: text("date_label").notNull().default(""),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.tenantId, table.position] })]
 );
 
 export const mediaAssets = sqliteTable(

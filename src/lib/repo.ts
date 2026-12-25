@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   mediaAssets,
@@ -7,6 +7,9 @@ import {
   tenantAdmins,
   tenantPages,
   tenantPhotos,
+  tenantReplies,
+  tenantStorySlides,
+  tenantTreeOrnaments,
   tenants,
 } from "@/lib/schema";
 import { generateRandomPassword, hashPassword } from "@/lib/auth";
@@ -15,9 +18,16 @@ import { deleteAllTenantMedia, deleteMedia, extractMediaIdFromUrl, getStoragePro
 import {
   DEFAULT_PHOTO_CAPTIONS,
   DEMO_PHOTO_URLS,
+  MAX_ORNAMENT_CAPTION,
+  MAX_ORNAMENT_DATE,
+  MAX_REPLY_CHARS,
+  MAX_STORY_CAPTION,
+  MAX_STORY_SLIDES,
   PHOTO_SLOTS,
   RESERVED_SLUGS,
   SLUG_REGEX,
+  STORY_BG_COLORS,
+  TREE_ORNAMENT_COUNT,
   type AdminPayload,
   type AdminPhotoInfo,
   type AudioSlot,
@@ -25,8 +35,13 @@ import {
   type PhotoSlot,
   type PublicPayload,
   type PublicPhoto,
+  type ReplyItem,
+  type StoryBgColor,
+  type StorySlide,
+  type StorySlideKind,
   type TenantStatus,
   type TenantSummary,
+  type TreeOrnament,
 } from "@/lib/types";
 
 export type TenantId = string & { readonly __tenantId: unique symbol };
@@ -77,6 +92,13 @@ export interface PagePatch {
   datesTitle?: string;
   dates?: DateCard[];
   tags?: string[];
+  counterTargetAt?: string | null;
+  counterTargetLabel?: string;
+  closingTitle?: string;
+  closingBody?: string;
+  messages?: string[];
+  reasons?: string[];
+  lyrics?: string[];
 }
 
 function parseDates(raw: string): DateCard[] {
@@ -104,6 +126,58 @@ function parseTags(raw: string): string[] {
   } catch {
     return [];
   }
+}
+
+function parseStringList(raw: string, max: number, maxLength: number): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim().slice(0, maxLength))
+      .filter(Boolean)
+      .slice(0, max);
+  } catch {
+    return [];
+  }
+}
+
+function mapPublicSlides(rows: Array<typeof tenantStorySlides.$inferSelect>): StorySlide[] {
+  const out: StorySlide[] = [];
+  for (const row of rows) {
+    const bgColor = (STORY_BG_COLORS as readonly string[]).includes(row.bgColor)
+      ? (row.bgColor as StoryBgColor)
+      : "wine";
+    if (row.kind === "text") {
+      if (!row.caption.trim()) continue;
+      out.push({ id: row.id, kind: "text", imageUrl: null, caption: row.caption, bgColor });
+    } else {
+      if (!row.mediaId) continue;
+      out.push({
+        id: row.id,
+        kind: "photo",
+        imageUrl: `/api/media/${row.mediaId}`,
+        caption: row.caption,
+        bgColor,
+      });
+    }
+  }
+  return out.slice(0, MAX_STORY_SLIDES);
+}
+
+function mapTreeOrnaments(
+  rows: Array<typeof tenantTreeOrnaments.$inferSelect>
+): TreeOrnament[] {
+  const byPosition = new Map(rows.map((row) => [row.position, row]));
+  return Array.from({ length: TREE_ORNAMENT_COUNT }, (_, position) => {
+    const row = byPosition.get(position);
+    return {
+      position,
+      imageUrl: row?.mediaId ? `/api/media/${row.mediaId}` : null,
+      caption: row?.caption ?? "",
+      dateLabel: row?.dateLabel ?? "",
+    };
+  });
 }
 
 function splitParagraphs(body: string): string[] {
@@ -195,9 +269,15 @@ export async function getGateInfo(tenantId: TenantId) {
 
 export async function getPublicPayload(tenantId: TenantId): Promise<PublicPayload> {
   const db = getDb();
-  const [pageRows, photoRows] = await Promise.all([
+  const [pageRows, photoRows, slideRows, ornamentRows] = await Promise.all([
     db.select().from(tenantPages).where(eq(tenantPages.tenantId, tenantId)).limit(1),
     db.select().from(tenantPhotos).where(eq(tenantPhotos.tenantId, tenantId)),
+    db
+      .select()
+      .from(tenantStorySlides)
+      .where(eq(tenantStorySlides.tenantId, tenantId))
+      .orderBy(asc(tenantStorySlides.position), asc(tenantStorySlides.createdAt)),
+    db.select().from(tenantTreeOrnaments).where(eq(tenantTreeOrnaments.tenantId, tenantId)),
   ]);
 
   const page = pageRows[0];
@@ -247,17 +327,38 @@ export async function getPublicPayload(tenantId: TenantId): Promise<PublicPayloa
     photos,
     voiceUrl: page.voiceUrl || null,
     musicUrl: page.musicUrl || null,
+    storySlides: mapPublicSlides(slideRows),
+    treeOrnaments: mapTreeOrnaments(ornamentRows),
+    closing: {
+      title: page.closingTitle,
+      body: page.closingBody,
+    },
+    counter: {
+      targetAt: page.counterTargetAt || null,
+      label: page.counterTargetLabel,
+    },
+    messages: parseStringList(page.messagesJson, 3, 140),
+    reasons: parseStringList(page.reasonsJson, 7, 90),
+    lyrics: parseStringList(page.lyricsJson, 4, 90),
   };
 }
 
 export async function getAdminPayload(tenantId: TenantId): Promise<AdminPayload> {
   const db = getDb();
-  const [tenantRows, pageRows, photoRows, bytes] = await Promise.all([
-    db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1),
-    db.select().from(tenantPages).where(eq(tenantPages.tenantId, tenantId)).limit(1),
-    db.select().from(tenantPhotos).where(eq(tenantPhotos.tenantId, tenantId)),
-    tenantMediaBytes(tenantId),
-  ]);
+  const [tenantRows, pageRows, photoRows, slideRows, ornamentRows, unread, bytes] =
+    await Promise.all([
+      db.select().from(tenants).where(eq(tenants.id, tenantId)).limit(1),
+      db.select().from(tenantPages).where(eq(tenantPages.tenantId, tenantId)).limit(1),
+      db.select().from(tenantPhotos).where(eq(tenantPhotos.tenantId, tenantId)),
+      db
+        .select()
+        .from(tenantStorySlides)
+        .where(eq(tenantStorySlides.tenantId, tenantId))
+        .orderBy(asc(tenantStorySlides.position), asc(tenantStorySlides.createdAt)),
+      db.select().from(tenantTreeOrnaments).where(eq(tenantTreeOrnaments.tenantId, tenantId)),
+      replyUnreadCount(tenantId),
+      tenantMediaBytes(tenantId),
+    ]);
 
   const tenant = tenantRows[0];
   const page = pageRows[0];
@@ -313,9 +414,41 @@ export async function getAdminPayload(tenantId: TenantId): Promise<AdminPayload>
       tags: parseTags(page.tagsJson),
       voiceUrl: page.voiceUrl || null,
       musicUrl: page.musicUrl || null,
+      counterTargetAt: page.counterTargetAt || "",
+      counterTargetLabel: page.counterTargetLabel,
+      closingTitle: page.closingTitle,
+      closingBody: page.closingBody,
+      messages: parseStringList(page.messagesJson, 3, 140),
+      reasons: parseStringList(page.reasonsJson, 7, 90),
+      lyrics: parseStringList(page.lyricsJson, 4, 90),
       updatedAt: page.updatedAt,
     },
     photos,
+    storySlides: slideRows.map((row) => ({
+      id: row.id,
+      kind: row.kind === "text" ? "text" : "photo",
+      imageUrl: row.mediaId ? `/api/media/${row.mediaId}` : null,
+      mediaId: row.mediaId,
+      caption: row.caption,
+      bgColor: (STORY_BG_COLORS as readonly string[]).includes(row.bgColor)
+        ? (row.bgColor as StoryBgColor)
+        : "wine",
+      position: row.position,
+    })),
+    treeOrnaments: (() => {
+      const byPosition = new Map(ornamentRows.map((row) => [row.position, row]));
+      return Array.from({ length: TREE_ORNAMENT_COUNT }, (_, position) => {
+        const row = byPosition.get(position);
+        return {
+          position,
+          mediaId: row?.mediaId ?? null,
+          imageUrl: row?.mediaId ? `/api/media/${row.mediaId}` : null,
+          caption: row?.caption ?? "",
+          dateLabel: row?.dateLabel ?? "",
+        };
+      });
+    })(),
+    replyUnreadCount: unread,
     mediaBytes: bytes,
     mediaQuotaBytes: MAX_TENANT_MEDIA_BYTES,
     storageProvider: getStorageProvider(),
@@ -349,6 +482,13 @@ export async function updatePage(
   if (patch.datesTitle !== undefined) updates.datesTitle = patch.datesTitle;
   if (patch.dates !== undefined) updates.datesJson = JSON.stringify(patch.dates.slice(0, 3));
   if (patch.tags !== undefined) updates.tagsJson = JSON.stringify(patch.tags.slice(0, 5));
+  if (patch.counterTargetAt !== undefined) updates.counterTargetAt = patch.counterTargetAt;
+  if (patch.counterTargetLabel !== undefined) updates.counterTargetLabel = patch.counterTargetLabel;
+  if (patch.closingTitle !== undefined) updates.closingTitle = patch.closingTitle;
+  if (patch.closingBody !== undefined) updates.closingBody = patch.closingBody;
+  if (patch.messages !== undefined) updates.messagesJson = JSON.stringify(patch.messages.slice(0, 3));
+  if (patch.reasons !== undefined) updates.reasonsJson = JSON.stringify(patch.reasons.slice(0, 7));
+  if (patch.lyrics !== undefined) updates.lyricsJson = JSON.stringify(patch.lyrics.slice(0, 4));
 
   await db
     .update(tenantPages)
@@ -474,6 +614,324 @@ export async function replaceAudio(
     await deleteMedia(tenantId, oldMediaId);
   }
 
+  return getAdminPayload(tenantId);
+}
+
+// ---------- STORY SLIDES ----------
+
+async function renumberStorySlides(tenantId: TenantId): Promise<void> {
+  const db = getDb();
+  const rows = await db
+    .select({ id: tenantStorySlides.id })
+    .from(tenantStorySlides)
+    .where(eq(tenantStorySlides.tenantId, tenantId))
+    .orderBy(asc(tenantStorySlides.position), asc(tenantStorySlides.createdAt));
+  const now = new Date().toISOString();
+  for (let i = 0; i < rows.length; i++) {
+    await db
+      .update(tenantStorySlides)
+      .set({ position: i, updatedAt: now })
+      .where(
+        and(
+          eq(tenantStorySlides.tenantId, tenantId),
+          eq(tenantStorySlides.id, rows[i].id)
+        )
+      );
+  }
+}
+
+export async function addStorySlide(
+  tenantId: TenantId,
+  input: { kind: StorySlideKind; mediaId: string | null; caption: string; bgColor: StoryBgColor }
+): Promise<AdminPayload> {
+  const db = getDb();
+  const existing = await db
+    .select({ position: tenantStorySlides.position })
+    .from(tenantStorySlides)
+    .where(eq(tenantStorySlides.tenantId, tenantId));
+  if (existing.length >= MAX_STORY_SLIDES) throw new Error("STORY_FULL");
+  const now = new Date().toISOString();
+  await db.insert(tenantStorySlides).values({
+    id: crypto.randomUUID(),
+    tenantId,
+    position: existing.reduce((max, row) => Math.max(max, row.position), -1) + 1,
+    kind: input.kind,
+    mediaId: input.mediaId,
+    caption: input.caption.trim().slice(0, MAX_STORY_CAPTION),
+    bgColor: input.bgColor,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await db.update(tenantPages).set({ updatedAt: now }).where(eq(tenantPages.tenantId, tenantId));
+  return getAdminPayload(tenantId);
+}
+
+export async function updateStorySlide(
+  tenantId: TenantId,
+  id: string,
+  patch: { caption?: string; bgColor?: StoryBgColor }
+): Promise<AdminPayload> {
+  const db = getDb();
+  const updates: Partial<typeof tenantStorySlides.$inferInsert> = {
+    updatedAt: new Date().toISOString(),
+  };
+  if (patch.caption !== undefined) updates.caption = patch.caption.trim().slice(0, MAX_STORY_CAPTION);
+  if (patch.bgColor !== undefined) updates.bgColor = patch.bgColor;
+  await db
+    .update(tenantStorySlides)
+    .set(updates)
+    .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.id, id)));
+  return getAdminPayload(tenantId);
+}
+
+export async function reorderStorySlides(
+  tenantId: TenantId,
+  orderedIds: string[]
+): Promise<AdminPayload> {
+  const db = getDb();
+  const rows = await db
+    .select({ id: tenantStorySlides.id })
+    .from(tenantStorySlides)
+    .where(eq(tenantStorySlides.tenantId, tenantId))
+    .orderBy(asc(tenantStorySlides.position), asc(tenantStorySlides.createdAt));
+  const owned = new Set(rows.map((row) => row.id));
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const id of orderedIds) {
+    if (!owned.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(id);
+  }
+  for (const row of rows) if (!seen.has(row.id)) ordered.push(row.id);
+
+  const now = new Date().toISOString();
+  for (let i = 0; i < ordered.length; i++) {
+    await db
+      .update(tenantStorySlides)
+      .set({ position: i, updatedAt: now })
+      .where(
+        and(
+          eq(tenantStorySlides.tenantId, tenantId),
+          eq(tenantStorySlides.id, ordered[i])
+        )
+      );
+  }
+  await db.update(tenantPages).set({ updatedAt: now }).where(eq(tenantPages.tenantId, tenantId));
+  return getAdminPayload(tenantId);
+}
+
+export async function deleteStorySlide(tenantId: TenantId, id: string): Promise<AdminPayload> {
+  const db = getDb();
+  const row = (
+    await db
+      .select({ mediaId: tenantStorySlides.mediaId })
+      .from(tenantStorySlides)
+      .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.id, id)))
+      .limit(1)
+  )[0];
+  if (!row) throw new Error("STORY_NOT_FOUND");
+  await db
+    .delete(tenantStorySlides)
+    .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.id, id)));
+  await renumberStorySlides(tenantId);
+  if (row.mediaId) await deleteMedia(tenantId, row.mediaId);
+  await db
+    .update(tenantPages)
+    .set({ updatedAt: new Date().toISOString() })
+    .where(eq(tenantPages.tenantId, tenantId));
+  return getAdminPayload(tenantId);
+}
+
+// ---------- REPLIES ----------
+
+export async function listReplies(tenantId: TenantId, limit = 100): Promise<ReplyItem[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(tenantReplies)
+    .where(eq(tenantReplies.tenantId, tenantId))
+    .orderBy(desc(tenantReplies.createdAt))
+    .limit(limit);
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind === "voice" ? "voice" : "text",
+    body: row.body,
+    audioUrl: row.mediaId ? `/api/media/${row.mediaId}` : null,
+    createdAt: row.createdAt,
+    readAt: row.readAt,
+  }));
+}
+
+export async function countReplies(tenantId: TenantId): Promise<number> {
+  const db = getDb();
+  const res = await db
+    .select({ total: sql<number>`COUNT(*)` })
+    .from(tenantReplies)
+    .where(eq(tenantReplies.tenantId, tenantId));
+  return Number(res[0]?.total ?? 0);
+}
+
+export async function replyUnreadCount(tenantId: TenantId): Promise<number> {
+  const db = getDb();
+  const res = await db
+    .select({ total: sql<number>`COUNT(*)` })
+    .from(tenantReplies)
+    .where(and(eq(tenantReplies.tenantId, tenantId), isNull(tenantReplies.readAt)));
+  return Number(res[0]?.total ?? 0);
+}
+
+export async function addReply(
+  tenantId: TenantId,
+  input: { kind: "text" | "voice"; body: string; mediaId: string | null }
+): Promise<void> {
+  const db = getDb();
+  await db.insert(tenantReplies).values({
+    id: crypto.randomUUID(),
+    tenantId,
+    kind: input.kind,
+    body: input.body.trim().slice(0, MAX_REPLY_CHARS),
+    mediaId: input.mediaId,
+    createdAt: new Date().toISOString(),
+    readAt: null,
+  });
+}
+
+export async function markRepliesRead(
+  tenantId: TenantId,
+  ids?: string[]
+): Promise<AdminPayload> {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const scope =
+    ids && ids.length > 0
+      ? and(eq(tenantReplies.tenantId, tenantId), inArray(tenantReplies.id, ids))
+      : eq(tenantReplies.tenantId, tenantId);
+  await db.update(tenantReplies).set({ readAt: now }).where(scope);
+  return getAdminPayload(tenantId);
+}
+
+export async function deleteReply(tenantId: TenantId, id: string): Promise<AdminPayload> {
+  const db = getDb();
+  const row = (
+    await db
+      .select({ mediaId: tenantReplies.mediaId })
+      .from(tenantReplies)
+      .where(and(eq(tenantReplies.tenantId, tenantId), eq(tenantReplies.id, id)))
+      .limit(1)
+  )[0];
+  if (!row) throw new Error("REPLY_NOT_FOUND");
+  await db
+    .delete(tenantReplies)
+    .where(and(eq(tenantReplies.tenantId, tenantId), eq(tenantReplies.id, id)));
+  if (row.mediaId) await deleteMedia(tenantId, row.mediaId);
+  return getAdminPayload(tenantId);
+}
+
+// ---------- TREE ORNAMENTS ----------
+
+export async function replaceTreeOrnament(
+  tenantId: TenantId,
+  position: number,
+  mediaId: string,
+  caption: string,
+  dateLabel: string
+): Promise<AdminPayload> {
+  const db = getDb();
+  if (!Number.isInteger(position) || position < 0 || position >= TREE_ORNAMENT_COUNT) {
+    throw new Error("ORNAMENT_POSITION");
+  }
+  const now = new Date().toISOString();
+  const existing = (
+    await db
+      .select({ mediaId: tenantTreeOrnaments.mediaId })
+      .from(tenantTreeOrnaments)
+      .where(
+        and(
+          eq(tenantTreeOrnaments.tenantId, tenantId),
+          eq(tenantTreeOrnaments.position, position)
+        )
+      )
+      .limit(1)
+  )[0];
+  await db
+    .insert(tenantTreeOrnaments)
+    .values({
+      tenantId,
+      position,
+      mediaId,
+      caption: caption.trim().slice(0, MAX_ORNAMENT_CAPTION),
+      dateLabel: dateLabel.trim().slice(0, MAX_ORNAMENT_DATE),
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [tenantTreeOrnaments.tenantId, tenantTreeOrnaments.position],
+      set: {
+        mediaId,
+        caption: caption.trim().slice(0, MAX_ORNAMENT_CAPTION),
+        dateLabel: dateLabel.trim().slice(0, MAX_ORNAMENT_DATE),
+        updatedAt: now,
+      },
+    });
+  await db.update(tenantPages).set({ updatedAt: now }).where(eq(tenantPages.tenantId, tenantId));
+  if (existing?.mediaId && existing.mediaId !== mediaId) {
+    await deleteMedia(tenantId, existing.mediaId);
+  }
+  return getAdminPayload(tenantId);
+}
+
+export async function updateTreeOrnamentText(
+  tenantId: TenantId,
+  position: number,
+  patch: { caption?: string; dateLabel?: string }
+): Promise<AdminPayload> {
+  const db = getDb();
+  const updates: Partial<typeof tenantTreeOrnaments.$inferInsert> = {
+    updatedAt: new Date().toISOString(),
+  };
+  if (patch.caption !== undefined) {
+    updates.caption = patch.caption.trim().slice(0, MAX_ORNAMENT_CAPTION);
+  }
+  if (patch.dateLabel !== undefined) {
+    updates.dateLabel = patch.dateLabel.trim().slice(0, MAX_ORNAMENT_DATE);
+  }
+  await db
+    .update(tenantTreeOrnaments)
+    .set(updates)
+    .where(
+      and(
+        eq(tenantTreeOrnaments.tenantId, tenantId),
+        eq(tenantTreeOrnaments.position, position)
+      )
+    );
+  return getAdminPayload(tenantId);
+}
+
+export async function removeTreeOrnament(
+  tenantId: TenantId,
+  position: number
+): Promise<AdminPayload> {
+  const db = getDb();
+  const row = (
+    await db
+      .select({ mediaId: tenantTreeOrnaments.mediaId })
+      .from(tenantTreeOrnaments)
+      .where(
+        and(
+          eq(tenantTreeOrnaments.tenantId, tenantId),
+          eq(tenantTreeOrnaments.position, position)
+        )
+      )
+      .limit(1)
+  )[0];
+  await db
+    .delete(tenantTreeOrnaments)
+    .where(
+      and(
+        eq(tenantTreeOrnaments.tenantId, tenantId),
+        eq(tenantTreeOrnaments.position, position)
+      )
+    );
+  if (row?.mediaId) await deleteMedia(tenantId, row.mediaId);
   return getAdminPayload(tenantId);
 }
 
@@ -879,6 +1337,9 @@ export async function deleteTenant(
   const tenant = await getTenantById(tenantId);
   if (!tenant) throw new Error("TENANT_NOT_FOUND");
 
+  await db.delete(tenantStorySlides).where(eq(tenantStorySlides.tenantId, tenantId));
+  await db.delete(tenantReplies).where(eq(tenantReplies.tenantId, tenantId));
+  await db.delete(tenantTreeOrnaments).where(eq(tenantTreeOrnaments.tenantId, tenantId));
   await db.delete(tenantPhotos).where(eq(tenantPhotos.tenantId, tenantId));
   await db.delete(tenantPages).where(eq(tenantPages.tenantId, tenantId));
   await db.delete(tenantAdmins).where(eq(tenantAdmins.tenantId, tenantId));

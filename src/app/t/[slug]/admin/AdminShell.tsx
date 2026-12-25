@@ -12,33 +12,44 @@ import {
 } from "lucide-react";
 import { ADMIN_COPY } from "@/lib/copy";
 import { uploadTenantMedia } from "@/lib/client-upload";
-import { toLocalDatetimeInputValue } from "@/lib/format";
+import { formatReplyTime, toArabicIndic, toLocalDatetimeInputValue } from "@/lib/format";
 import {
   PHOTO_SLOTS,
+  STORY_BG_COLORS,
   type AdminPayload,
   type DateCard,
   type PhotoSlot,
+  type ReplyItem,
+  type StoryBgColor,
 } from "@/lib/types";
 
 type TabId =
   | "gate"
   | "texts"
   | "photos"
+  | "tree"
+  | "story"
+  | "replies"
+  | "scenes"
   | "dates"
   | "tags"
   | "audio"
   | "preview"
   | "security";
 
-const TABS: { id: TabId; label: string }[] = [
-  { id: "gate", label: ADMIN_COPY.tabs.gate },
-  { id: "texts", label: ADMIN_COPY.tabs.texts },
-  { id: "photos", label: ADMIN_COPY.tabs.photos },
-  { id: "dates", label: ADMIN_COPY.tabs.dates },
-  { id: "tags", label: ADMIN_COPY.tabs.tags },
-  { id: "audio", label: ADMIN_COPY.tabs.audio },
-  { id: "preview", label: ADMIN_COPY.tabs.preview },
-  { id: "security", label: ADMIN_COPY.tabs.security },
+const TAB_ORDER: TabId[] = [
+  "gate",
+  "texts",
+  "photos",
+  "tree",
+  "story",
+  "replies",
+  "scenes",
+  "dates",
+  "tags",
+  "audio",
+  "preview",
+  "security",
 ];
 
 const PHOTO_LABELS: Record<PhotoSlot, string> = {
@@ -84,6 +95,56 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
   const [togetherSinceInput, setTogetherSinceInput] = useState(
     toLocalDatetimeInputValue(initialData.page.togetherSince)
   );
+  const [counterTargetInput, setCounterTargetInput] = useState(
+    initialData.page.counterTargetAt
+      ? toLocalDatetimeInputValue(initialData.page.counterTargetAt)
+      : ""
+  );
+  const [counterTargetLabel, setCounterTargetLabel] = useState(
+    initialData.page.counterTargetLabel
+  );
+  const [closingTitle, setClosingTitle] = useState(initialData.page.closingTitle);
+  const [closingBody, setClosingBody] = useState(initialData.page.closingBody);
+
+  const [messages, setMessages] = useState<string[]>(() => {
+    const base = [...initialData.page.messages];
+    while (base.length < 3) base.push("");
+    return base.slice(0, 3);
+  });
+  const [reasons, setReasons] = useState<string[]>(() => {
+    const base = [...initialData.page.reasons];
+    while (base.length < 7) base.push("");
+    return base.slice(0, 7);
+  });
+  const [lyrics, setLyrics] = useState<string[]>(() => {
+    const base = [...initialData.page.lyrics];
+    while (base.length < 4) base.push("");
+    return base.slice(0, 4);
+  });
+
+  // Tree ornaments tab
+  const [ornamentBusy, setOrnamentBusy] = useState<number | null>(null);
+  const [ornamentDraft, setOrnamentDraft] = useState<
+    Record<number, { caption: string; dateLabel: string }>
+  >(() =>
+    Object.fromEntries(
+      initialData.treeOrnaments.map((o) => [
+        o.position,
+        { caption: o.caption, dateLabel: o.dateLabel },
+      ])
+    )
+  );
+
+  // Story tab
+  const [storyBusy, setStoryBusy] = useState(false);
+  const [storyCaption, setStoryCaption] = useState("");
+  const [storyText, setStoryText] = useState("");
+  const [storyBg, setStoryBg] = useState<StoryBgColor>("wine");
+  const [slideDraft, setSlideDraft] = useState<Record<string, string>>({});
+
+  // Replies tab
+  const [replies, setReplies] = useState<ReplyItem[] | null>(null);
+  const [repliesBusy, setRepliesBusy] = useState(false);
 
   const [captions, setCaptions] = useState<Record<PhotoSlot, string>>({
     gate: initialData.photos.gate.caption,
@@ -115,6 +176,230 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
     window.setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3200);
   };
 
+  const loadReplies = async () => {
+    setRepliesBusy(true);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/replies`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      setReplies(json.replies as ReplyItem[]);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setRepliesBusy(false);
+    }
+  };
+
+  const markAllRead = async () => {
+    setRepliesBusy(true);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/replies`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      setReplies((prev) =>
+        prev
+          ? prev.map((r) => ({ ...r, readAt: r.readAt ?? new Date().toISOString() }))
+          : prev
+      );
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setRepliesBusy(false);
+    }
+  };
+
+  const removeReply = async (id: string) => {
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(slug)}/admin/replies?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      setReplies((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    }
+  };
+
+  const uploadOrnament = async (position: number, file: File) => {
+    setOrnamentBusy(position);
+    try {
+      const draft = ornamentDraft[position] ?? { caption: "", dateLabel: "" };
+      const form = new FormData();
+      form.append("position", String(position));
+      form.append("caption", draft.caption);
+      form.append("dateLabel", draft.dateLabel);
+      form.append("file", file);
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/ornaments`, {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setOrnamentBusy(null);
+    }
+  };
+
+  const saveOrnamentText = async (position: number) => {
+    const draft = ornamentDraft[position] ?? { caption: "", dateLabel: "" };
+    setOrnamentBusy(position);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/ornaments`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ position, ...draft }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setOrnamentBusy(null);
+    }
+  };
+
+  const removeOrnament = async (position: number) => {
+    setOrnamentBusy(position);
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(slug)}/admin/ornaments?position=${position}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setOrnamentBusy(null);
+    }
+  };
+
+  const addStorySlide = async (kind: "photo" | "text", file?: File) => {
+    setStoryBusy(true);
+    try {
+      const form = new FormData();
+      form.append("kind", kind);
+      if (kind === "photo" && file) {
+        form.append("caption", storyCaption);
+        form.append("file", file);
+      } else {
+        form.append("caption", storyText);
+        form.append("bgColor", storyBg);
+      }
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/story`, {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      if (kind === "photo") setStoryCaption("");
+      else setStoryText("");
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setStoryBusy(false);
+    }
+  };
+
+  const patchStory = async (payload: Record<string, unknown>) => {
+    setStoryBusy(true);
+    try {
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/story`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setStoryBusy(false);
+    }
+  };
+
+  const saveSlideCaption = async (id: string) => {
+    const slide = data.storySlides.find((s) => s.id === id);
+    const caption = slideDraft[id] ?? slide?.caption ?? "";
+    await patchStory({ slides: [{ id, caption }] });
+  };
+
+  const moveSlide = async (index: number, dir: -1 | 1) => {
+    const target = index + dir;
+    if (target < 0 || target >= data.storySlides.length) return;
+    const order = data.storySlides.map((s) => s.id);
+    const [moved] = order.splice(index, 1);
+    order.splice(target, 0, moved);
+    await patchStory({ order });
+  };
+
+  const removeSlide = async (id: string) => {
+    setStoryBusy(true);
+    try {
+      const res = await fetch(
+        `/api/t/${encodeURIComponent(slug)}/admin/story?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setStoryBusy(false);
+    }
+  };
+
   const switchTab = (next: TabId) => {
     if (dirty && next !== tab) {
       notify("err", ADMIN_COPY.messages.unsavedWarn);
@@ -122,6 +407,7 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
     }
     setFieldErrors({});
     setTab(next);
+    if (next === "replies") void loadReplies();
   };
 
   const publicUrl = `${publicBaseUrl.replace(/\/$/, "")}/t/${slug}`;
@@ -305,20 +591,26 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
       <div className="mx-auto max-w-4xl px-4 pt-5">
         {/* Tabs */}
         <nav className="flex gap-2 overflow-x-auto pb-3" aria-label={ADMIN_COPY.dashboardTitle}>
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => switchTab(t.id)}
-              className={`shrink-0 min-h-[42px] rounded-full px-4 text-[13px] font-bold transition ${
-                tab === t.id
-                  ? "bg-[#F6EBD7] text-[#4A0F16] shadow-md"
-                  : "border border-[#D8B26A]/30 bg-[#4A0F16]/60 text-[#F1DCA6]"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+          {TAB_ORDER.map((id) => {
+            const label =
+              id === "replies" && data.replyUnreadCount > 0
+                ? `${ADMIN_COPY.tabs.replies} · ${toArabicIndic(data.replyUnreadCount)}`
+                : ADMIN_COPY.tabs[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => switchTab(id)}
+                className={`shrink-0 min-h-[42px] rounded-full px-4 text-[13px] font-bold transition ${
+                  tab === id
+                    ? "bg-[#F6EBD7] text-[#4A0F16] shadow-md"
+                    : "border border-[#D8B26A]/30 bg-[#4A0F16]/60 text-[#F1DCA6]"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
         </nav>
 
         {/* Tab 1: الباب */}
@@ -416,6 +708,12 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                 counterSubtitle,
                 datesTitle,
                 togetherSince: new Date(togetherSinceInput).toISOString(),
+                counterTargetAt: counterTargetInput
+                  ? new Date(counterTargetInput).toISOString()
+                  : null,
+                counterTargetLabel,
+                closingTitle,
+                closingBody,
               });
             }}
             className={cardCls}
@@ -457,6 +755,51 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
               </Field>
               <Field label={ADMIN_COPY.labels.datesTitle} error={fieldErrors.datesTitle}>
                 <input maxLength={40} className={inputCls} value={datesTitle} onChange={(e) => { setDatesTitle(e.target.value); setDirty(true); }} />
+              </Field>
+              <Field label={ADMIN_COPY.labels.counterTarget} error={fieldErrors.counterTargetAt}>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="datetime-local"
+                    dir="ltr"
+                    className={inputCls}
+                    value={counterTargetInput}
+                    onChange={(e) => { setCounterTargetInput(e.target.value); setDirty(true); }}
+                  />
+                  {counterTargetInput && (
+                    <button
+                      type="button"
+                      onClick={() => { setCounterTargetInput(""); setDirty(true); }}
+                      className="min-h-[44px] shrink-0 rounded-xl border border-[#C9425F]/35 bg-white px-3 text-[12px] font-bold text-[#8E1C36]"
+                    >
+                      امسح التاريخ
+                    </button>
+                  )}
+                </div>
+              </Field>
+              <Field label={ADMIN_COPY.labels.counterTargetLabel} error={fieldErrors.counterTargetLabel}>
+                <input
+                  maxLength={30}
+                  className={inputCls}
+                  value={counterTargetLabel}
+                  onChange={(e) => { setCounterTargetLabel(e.target.value); setDirty(true); }}
+                />
+              </Field>
+              <Field label={ADMIN_COPY.labels.closingTitle} error={fieldErrors.closingTitle}>
+                <input
+                  maxLength={60}
+                  className={inputCls}
+                  value={closingTitle}
+                  onChange={(e) => { setClosingTitle(e.target.value); setDirty(true); }}
+                />
+              </Field>
+              <Field label={ADMIN_COPY.labels.closingBody} error={fieldErrors.closingBody}>
+                <textarea
+                  rows={3}
+                  maxLength={400}
+                  className={`${inputCls} leading-relaxed`}
+                  value={closingBody}
+                  onChange={(e) => { setClosingBody(e.target.value); setDirty(true); }}
+                />
               </Field>
             </div>
             <div className="mt-4">
@@ -572,7 +915,385 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
           </div>
         )}
 
-        {/* Tab 4: التواريخ */}
+        {/* Tab 4: الشجرة */}
+        {tab === "tree" && (
+          <div className={cardCls}>
+            <h2 className={h2Cls}>{ADMIN_COPY.tabs.tree}</h2>
+            <p className="text-[12px] text-[#705543] mb-4">{ADMIN_COPY.labels.treeHint}</p>
+            <div className="grid gap-4 min-[900px]:grid-cols-2">
+              {data.treeOrnaments.map((ornament) => {
+                const draft = ornamentDraft[ornament.position] ?? { caption: "", dateLabel: "" };
+                return (
+                  <div
+                    key={ornament.position}
+                    className="rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3.5 space-y-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-[#D8B26A] bg-[#EFE0C4] grid place-items-center">
+                        {ornament.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={ornament.imageUrl} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <span className="text-[11px] text-[#8A6A50]">
+                            {ADMIN_COPY.labels.ornamentEmpty}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex-1 space-y-2">
+                        <p className="text-[13.5px] font-extrabold text-[#4A0F16]">
+                          {ADMIN_COPY.labels.ornamentSlot} {toArabicIndic(ornament.position + 1)}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <label className={secondaryBtnCls}>
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>
+                              {ornamentBusy === ornament.position
+                                ? ADMIN_COPY.actions.saving
+                                : ADMIN_COPY.actions.changePhoto}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) void uploadOrnament(ornament.position, file);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          {ornament.imageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => void removeOrnament(ornament.position)}
+                              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#C9425F]/35 px-3 text-[12px] font-bold text-[#8E1C36]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>{ADMIN_COPY.actions.removePhoto}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <input
+                      className={inputCls}
+                      maxLength={40}
+                      placeholder={ADMIN_COPY.labels.ornamentCaption}
+                      value={draft.caption}
+                      onChange={(e) =>
+                        setOrnamentDraft((prev) => ({
+                          ...prev,
+                          [ornament.position]: { ...draft, caption: e.target.value },
+                        }))
+                      }
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        className={inputCls}
+                        maxLength={24}
+                        placeholder={ADMIN_COPY.labels.ornamentDate}
+                        value={draft.dateLabel}
+                        onChange={(e) =>
+                          setOrnamentDraft((prev) => ({
+                            ...prev,
+                            [ornament.position]: { ...draft, dateLabel: e.target.value },
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void saveOrnamentText(ornament.position)}
+                        disabled={ornamentBusy === ornament.position}
+                        className="min-h-[42px] shrink-0 rounded-xl bg-[#4A0F16] px-3 text-[12px] font-bold text-[#F6EBD7] disabled:opacity-40"
+                      >
+                        {ADMIN_COPY.actions.save}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 5: الاستوري */}
+        {tab === "story" && (
+          <div className={cardCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className={h2Cls}>{ADMIN_COPY.tabs.story}</h2>
+              <span className="text-[12px] font-bold text-[#8A6A50]">
+                {toArabicIndic(data.storySlides.length)} / {toArabicIndic(12)}
+              </span>
+            </div>
+            <p className="text-[12px] text-[#705543] mb-4">{ADMIN_COPY.labels.storyHint}</p>
+
+            {/* add a photo slide */}
+            <div className="rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3.5 space-y-3 mb-4">
+              <p className="text-[13px] font-extrabold text-[#4A0F16]">
+                {ADMIN_COPY.labels.storyAddPhoto}
+              </p>
+              <input
+                className={inputCls}
+                maxLength={140}
+                placeholder={ADMIN_COPY.labels.storyCaption}
+                value={storyCaption}
+                onChange={(e) => setStoryCaption(e.target.value)}
+              />
+              <label className={secondaryBtnCls}>
+                <Upload className="h-3.5 w-3.5" />
+                <span>{storyBusy ? ADMIN_COPY.actions.saving : ADMIN_COPY.actions.changePhoto}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void addStorySlide("photo", file);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+
+            {/* add a text slide */}
+            <div className="rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3.5 space-y-3 mb-4">
+              <p className="text-[13px] font-extrabold text-[#4A0F16]">
+                {ADMIN_COPY.labels.storyAddText}
+              </p>
+              <textarea
+                className={inputCls}
+                rows={3}
+                maxLength={140}
+                value={storyText}
+                onChange={(e) => setStoryText(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-2">
+                {STORY_BG_COLORS.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => setStoryBg(color)}
+                    aria-pressed={storyBg === color}
+                    className={`min-h-[36px] rounded-full px-3 text-[12px] font-bold border ${
+                      storyBg === color
+                        ? "border-[#4A0F16] bg-[#4A0F16] text-[#F6EBD7]"
+                        : "border-[#DECBA9] bg-white text-[#4A0F16]"
+                    }`}
+                  >
+                    {ADMIN_COPY.labels.storyColors[color]}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={storyBusy || !storyText.trim()}
+                onClick={() => void addStorySlide("text")}
+                className={primaryBtnCls}
+              >
+                {ADMIN_COPY.actions.add}
+              </button>
+            </div>
+
+            {/* the slides, in order */}
+            {data.storySlides.length === 0 ? (
+              <p className="text-[13px] text-[#705543]">{ADMIN_COPY.labels.storyEmpty}</p>
+            ) : (
+              <div className="space-y-3">
+                {data.storySlides.map((slide, index) => (
+                  <div
+                    key={slide.id}
+                    className="flex items-start gap-3 rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3"
+                  >
+                    <span className="mt-1 w-6 shrink-0 text-center text-[12px] font-bold text-[#8A6A50]">
+                      {toArabicIndic(index + 1)}
+                    </span>
+                    <div className="h-16 w-14 shrink-0 overflow-hidden rounded-lg border border-[#DECBA9] bg-[#EFE0C4] grid place-items-center">
+                      {slide.kind === "photo" && slide.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={slide.imageUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="text-[10px] text-[#8A6A50]">
+                          {ADMIN_COPY.labels.storyTextChip}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      <input
+                        className={inputCls}
+                        maxLength={140}
+                        value={slideDraft[slide.id] ?? slide.caption}
+                        onChange={(e) =>
+                          setSlideDraft((prev) => ({ ...prev, [slide.id]: e.target.value }))
+                        }
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={storyBusy}
+                          onClick={() => void saveSlideCaption(slide.id)}
+                          className={secondaryBtnCls}
+                        >
+                          {ADMIN_COPY.actions.save}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void moveSlide(index, -1)}
+                          disabled={storyBusy || index === 0}
+                          className={secondaryBtnCls}
+                          aria-label={ADMIN_COPY.actions.moveUp}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void moveSlide(index, 1)}
+                          disabled={storyBusy || index === data.storySlides.length - 1}
+                          className={secondaryBtnCls}
+                          aria-label={ADMIN_COPY.actions.moveDown}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          disabled={storyBusy}
+                          onClick={() => void removeSlide(slide.id)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#C9425F]/35 px-3 text-[12px] font-bold text-[#8E1C36]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{ADMIN_COPY.actions.remove}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 6: الردود */}
+        {tab === "replies" && (
+          <div className={cardCls}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className={h2Cls}>{ADMIN_COPY.tabs.replies}</h2>
+              {data.replyUnreadCount > 0 && (
+                <button
+                  type="button"
+                  disabled={repliesBusy}
+                  onClick={() => void markAllRead()}
+                  className={secondaryBtnCls}
+                >
+                  {ADMIN_COPY.labels.repliesMarkAll}
+                </button>
+              )}
+            </div>
+            <p className="text-[12px] text-[#705543] mb-4">{ADMIN_COPY.labels.repliesHint}</p>
+
+            {repliesBusy && replies === null ? (
+              <p className="text-[13px] text-[#8A6A50]">…</p>
+            ) : !replies || replies.length === 0 ? (
+              <p className="text-[13px] text-[#705543]">{ADMIN_COPY.labels.repliesEmpty}</p>
+            ) : (
+              <div className="space-y-3">
+                {replies.map((reply) => {
+                  const isUnread = !reply.readAt;
+                  return (
+                    <div
+                      key={reply.id}
+                      className={`rounded-xl border bg-[#FBF2E0] p-4 space-y-2 ${
+                        isUnread ? "border-[#C9425F]" : "border-[#DECBA9]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {isUnread && (
+                            <span className="rounded-full bg-[#C9425F] px-2 py-0.5 text-[10.5px] font-extrabold text-white">
+                              جديد
+                            </span>
+                          )}
+                          <span className="text-[11.5px] text-[#8A6A50]">
+                            {formatReplyTime(reply.createdAt)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void removeReply(reply.id)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#C9425F]/35 px-2.5 text-[11.5px] font-bold text-[#8E1C36]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>{ADMIN_COPY.actions.remove}</span>
+                        </button>
+                      </div>
+                      {reply.body && (
+                        <p className="text-[14px] leading-relaxed text-[#170E10] whitespace-pre-wrap">
+                          {reply.body}
+                        </p>
+                      )}
+                      {reply.kind === "voice" && reply.audioUrl && (
+                        <audio controls src={reply.audioUrl} className="w-full h-10" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 7: المشاهد */}
+        {tab === "scenes" && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void patchPage({ messages, reasons, lyrics });
+            }}
+            className={cardCls}
+          >
+            <h2 className={h2Cls}>{ADMIN_COPY.tabs.scenes}</h2>
+            <p className="text-[12px] text-[#705543] mb-4">{ADMIN_COPY.labels.scenesHint}</p>
+            <ListEditor
+              title={ADMIN_COPY.labels.sceneMessages}
+              hint={ADMIN_COPY.labels.sceneMessagesHint}
+              values={messages}
+              max={3}
+              maxLength={140}
+              placeholder="…"
+              onChange={(next) => {
+                setMessages(next);
+                setDirty(true);
+              }}
+            />
+            <ListEditor
+              title={ADMIN_COPY.labels.sceneReasons}
+              hint={ADMIN_COPY.labels.sceneReasonsHint}
+              values={reasons}
+              max={7}
+              maxLength={90}
+              placeholder="…"
+              onChange={(next) => {
+                setReasons(next);
+                setDirty(true);
+              }}
+            />
+            <ListEditor
+              title={ADMIN_COPY.labels.sceneLyrics}
+              hint={ADMIN_COPY.labels.sceneLyricsHint}
+              values={lyrics}
+              max={4}
+              maxLength={90}
+              placeholder="…"
+              onChange={(next) => {
+                setLyrics(next);
+                setDirty(true);
+              }}
+            />
+            <button type="submit" disabled={busy} className={primaryBtnCls}>
+              {busy ? ADMIN_COPY.actions.saving : ADMIN_COPY.actions.save}
+            </button>
+          </form>
+        )}
+
+        {/* Tab 8: التواريخ */}
         {tab === "dates" && (
           <form
             onSubmit={(e) => {
@@ -822,6 +1543,47 @@ function Field({
       <label className="block text-[12.5px] font-bold text-[#4A0F16] mb-1.5">{label}</label>
       {children}
       {error && <p className="mt-1 text-[11.5px] font-bold text-[#C9425F]">{error}</p>}
+    </div>
+  );
+}
+
+function ListEditor({
+  title,
+  hint,
+  values,
+  max,
+  maxLength,
+  placeholder,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  values: string[];
+  max: number;
+  maxLength: number;
+  placeholder: string;
+  onChange: (next: string[]) => void;
+}) {
+  const rows = [...values];
+  while (rows.length < max) rows.push("");
+  return (
+    <div className="rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3.5 space-y-2 mb-4">
+      <p className="text-[13px] font-extrabold text-[#4A0F16]">{title}</p>
+      <p className="text-[11.5px] text-[#8A6A50]">{hint}</p>
+      {rows.slice(0, max).map((value, index) => (
+        <input
+          key={index}
+          className={inputCls}
+          maxLength={maxLength}
+          placeholder={placeholder}
+          value={value}
+          onChange={(e) => {
+            const next = [...rows];
+            next[index] = e.target.value;
+            onChange(next.filter((row, i) => i <= index || row.trim() !== ""));
+          }}
+        />
+      ))}
     </div>
   );
 }
