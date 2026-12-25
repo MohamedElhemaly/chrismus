@@ -92,9 +92,7 @@
     }
 
     #sg-root {
-      scroll-behavior: smooth;
       background: var(--wine-deep);
-      overscroll-behavior-y: contain;
     }
 
     #sg-root {
@@ -103,8 +101,7 @@
       background: var(--wine-deep);
       color: var(--cream);
       font-family: var(--f-ui);
-      overflow-x: hidden;
-      overscroll-behavior-y: contain;
+      overflow-x: clip;
       display: flex;
       justify-content: center;
     }
@@ -1691,12 +1688,10 @@
   background: var(--wine-deep);
   color: var(--cream);
   font-family: var(--f-ui);
-  overflow-x: hidden;
-  overscroll-behavior-y: contain;
+  overflow-x: clip;
   display: flex;
   justify-content: center;
   width: 100%;
-  scroll-behavior: smooth;
 }
 #sg-root .beat-hidden-gate {
   display: none !important;

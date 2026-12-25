@@ -37,7 +37,7 @@ export default function RootLayout({
           crossOrigin="anonymous"
         />
       </head>
-      <body className="min-h-full bg-[#2B070C] text-[#F6EBD7] overflow-x-hidden">
+      <body className="min-h-full bg-[#2B070C] text-[#F6EBD7] overflow-x-clip">
         {children}
       </body>
     </html>
