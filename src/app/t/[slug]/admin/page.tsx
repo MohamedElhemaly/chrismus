@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { getAdminPayload } from "@/lib/repo";
-import { ADMIN_COOKIE_NAME, resolveAdminTenant } from "@/lib/session";
+import { getAdminCookieName, resolveAdminTenant } from "@/lib/session";
 import { AdminLogin } from "./AdminLogin";
 import { AdminShell } from "./AdminShell";
 
@@ -12,7 +12,7 @@ export default async function TenantAdminPage(context: {
 }) {
   const { slug } = await context.params;
   const cookieStore = await cookies();
-  const hasCookie = Boolean(cookieStore.get(ADMIN_COOKIE_NAME)?.value);
+  const hasCookie = Boolean(cookieStore.get(getAdminCookieName(slug))?.value);
 
   const session = await resolveAdminTenant(slug);
   if (!session) {

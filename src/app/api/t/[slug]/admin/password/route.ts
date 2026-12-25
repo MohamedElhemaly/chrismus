@@ -18,7 +18,7 @@ export async function PATCH(
     const { slug } = await context.params;
     const session = await resolveAdminTenant(slug);
     if (!session) {
-      return NextResponse.json({ error: ADMIN_COPY.messages.invalidCredentials }, { status: 401 });
+      return NextResponse.json({ error: "انتهت الجلسة، سجّل دخول تاني" }, { status: 401 });
     }
 
     const body = await req.json().catch(() => null);
@@ -33,7 +33,7 @@ export async function PATCH(
     const admin = await getAdminById(session.tenantId, session.adminId);
     if (!admin || !verifyPassword(parsed.data.current, admin.passwordHash)) {
       return NextResponse.json(
-        { error: ADMIN_COPY.messages.invalidCredentials },
+        { error: "كلمة السر الحالية غلط" },
         { status: 401 }
       );
     }

@@ -23,6 +23,10 @@ export interface GateTokenPayload {
   exp: number;
 }
 
+export function getAdminCookieName(slug: string): string {
+  return `${ADMIN_COOKIE_NAME}_${slug}`;
+}
+
 export function getGateCookieName(slug: string): string {
   return `sg_gate_${slug}`;
 }
@@ -51,16 +55,33 @@ export function setAdminCookie(
     },
     secret
   );
-  res.cookies.set(ADMIN_COOKIE_NAME, token, {
+  // Path must be "/" so the cookie is sent to both /t/<slug>/admin and /api/t/<slug>/admin/*.
+  // Per-slug cookie name keeps tenants isolated in the same browser.
+  res.cookies.set(getAdminCookieName(slug), token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: ADMIN_MAX_AGE_SEC,
+  });
+  // Clean up legacy cookie scoped to /t/<slug> so it never lingers.
+  res.cookies.set(ADMIN_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: tenantCookiePath(slug),
-    maxAge: ADMIN_MAX_AGE_SEC,
+    maxAge: 0,
   });
 }
 
 export function clearAdminCookie(res: NextResponse, slug: string): void {
+  res.cookies.set(getAdminCookieName(slug), "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
   res.cookies.set(ADMIN_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
@@ -82,16 +103,24 @@ export function setGateCookie(res: NextResponse, slug: string, tenantId: TenantI
     },
     secret
   );
+  // Path must be "/" so the cookie is sent to both /t/<slug> and /api/t/<slug>/reply.
   res.cookies.set(getGateCookieName(slug), token, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
-    path: tenantCookiePath(slug),
+    path: "/",
     maxAge: GATE_MAX_AGE_SEC,
   });
 }
 
 export function clearGateCookie(res: NextResponse, slug: string): void {
+  res.cookies.set(getGateCookieName(slug), "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 0,
+  });
   res.cookies.set(getGateCookieName(slug), "", {
     httpOnly: true,
     sameSite: "lax",
@@ -107,7 +136,7 @@ export async function resolveAdminTenant(
   const secret = getSessionSecret();
   if (!secret) return null;
   const cookieStore = await cookies();
-  const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+  const token = cookieStore.get(getAdminCookieName(slug))?.value;
   return verifyAdminTokenForSlug(token, slug);
 }
 

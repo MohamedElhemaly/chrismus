@@ -506,10 +506,12 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
     e.preventDefault();
     if (nextPassword.length < 10) {
       setFieldErrors({ nextPassword: ADMIN_COPY.messages.passwordShort });
+      notify("err", ADMIN_COPY.messages.passwordShort);
       return;
     }
     if (nextPassword !== confirmNextPassword) {
       setFieldErrors({ confirmNextPassword: ADMIN_COPY.messages.passwordMismatch });
+      notify("err", ADMIN_COPY.messages.passwordMismatch);
       return;
     }
     setBusy(true);
@@ -1480,6 +1482,7 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                 <input
                   type="password"
                   required
+                  autoComplete="current-password"
                   dir="ltr"
                   className={inputCls}
                   value={currentPassword}
@@ -1490,16 +1493,19 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                 <input
                   type="password"
                   required
+                  autoComplete="new-password"
                   dir="ltr"
                   className={inputCls}
                   value={nextPassword}
                   onChange={(e) => setNextPassword(e.target.value)}
                 />
+                <p className="mt-1 text-[11px] text-[#8A6A50]">على الأقل ١٠ حروف أو أرقام</p>
               </Field>
               <Field label={ADMIN_COPY.labels.confirmPassword} error={fieldErrors.confirmNextPassword}>
                 <input
                   type="password"
                   required
+                  autoComplete="new-password"
                   dir="ltr"
                   className={inputCls}
                   value={confirmNextPassword}
