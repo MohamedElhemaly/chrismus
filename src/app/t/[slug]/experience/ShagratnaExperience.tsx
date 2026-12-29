@@ -247,26 +247,30 @@ export function ShagratnaExperience({
                   شجرة
                 </div>
 
-                <div className="tree-photo-orn p4" aria-hidden="true">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={payload.photos.tree_1.url}
-                    alt=""
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                </div>
-                <div className="tree-photo-orn p5" aria-hidden="true">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={payload.photos.tree_2.url}
-                    alt=""
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                </div>
+                {!payload.photos.tree_1.isPlaceholder && (
+                  <div className="tree-photo-orn p4" aria-hidden="true">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={payload.photos.tree_1.url}
+                      alt=""
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                    />
+                  </div>
+                )}
+                {!payload.photos.tree_2.isPlaceholder && (
+                  <div className="tree-photo-orn p5" aria-hidden="true">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={payload.photos.tree_2.url}
+                      alt=""
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                    />
+                  </div>
+                )}
 
                 <div id="tree-lights" aria-hidden="true" />
                 <div id="tree-placed" />

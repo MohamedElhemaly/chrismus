@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Copy,
+  Crop,
   ExternalLink,
   LogOut,
   Upload,
@@ -13,6 +14,7 @@ import {
 import { ADMIN_COPY } from "@/lib/copy";
 import { uploadTenantMedia } from "@/lib/client-upload";
 import { formatReplyTime, toArabicIndic, toLocalDatetimeInputValue } from "@/lib/format";
+import { ImageEditorModal, type AspectPreset } from "./ImageEditorModal";
 import {
   PHOTO_SLOTS,
   STORY_BG_COLORS,
@@ -59,6 +61,21 @@ const PHOTO_LABELS: Record<PhotoSlot, string> = {
   tree_1: "صورة الشجرة ١",
   tree_2: "صورة الشجرة ٢",
 };
+
+const PHOTO_DEFAULT_ASPECT: Record<PhotoSlot, AspectPreset> = {
+  gate: "4:5",
+  polaroid_a: "4:5",
+  polaroid_b: "4:5",
+  tree_1: "1:1",
+  tree_2: "1:1",
+};
+
+interface EditorState {
+  file: File;
+  title: string;
+  defaultAspect: AspectPreset;
+  onSave: (edited: File) => Promise<void>;
+}
 
 interface AdminShellProps {
   slug: string;
@@ -170,6 +187,45 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [confirmNextPassword, setConfirmNextPassword] = useState("");
+
+  // Image editor modal
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [loadingEditor, setLoadingEditor] = useState(false);
+
+  const openEditorForFile = (
+    file: File,
+    title: string,
+    defaultAspect: AspectPreset,
+    onSave: (edited: File) => Promise<void>
+  ) => {
+    if (!file.type.startsWith("image/")) {
+      notify("err", ADMIN_COPY.messages.notAnImage);
+      return;
+    }
+    setEditor({ file, title, defaultAspect, onSave });
+  };
+
+  const openEditorForUrl = async (
+    url: string,
+    filename: string,
+    title: string,
+    defaultAspect: AspectPreset,
+    onSave: (edited: File) => Promise<void>
+  ) => {
+    setLoadingEditor(true);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("FETCH_FAILED");
+      const blob = await res.blob();
+      const type = blob.type || "image/jpeg";
+      const file = new File([blob], filename, { type });
+      setEditor({ file, title, defaultAspect, onSave });
+    } catch {
+      notify("err", "مش قادر أفتح الصورة للتعديل، ارفعها من جديد");
+    } finally {
+      setLoadingEditor(false);
+    }
+  };
 
   const notify = (kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -342,6 +398,31 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
     }
   };
 
+  const replaceStorySlidePhoto = async (slideId: string, file: File) => {
+    setStoryBusy(true);
+    try {
+      const form = new FormData();
+      form.append("kind", "photo");
+      form.append("replaceId", slideId);
+      form.append("file", file);
+      const res = await fetch(`/api/t/${encodeURIComponent(slug)}/admin/story`, {
+        method: "POST",
+        body: form,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify("err", typeof json.error === "string" ? json.error : ADMIN_COPY.messages.saveFailed);
+        return;
+      }
+      if (json.data) setData(json.data as AdminPayload);
+      notify("ok", ADMIN_COPY.messages.saved);
+    } catch {
+      notify("err", ADMIN_COPY.messages.saveFailed);
+    } finally {
+      setStoryBusy(false);
+    }
+  };
+
   const patchStory = async (payload: Record<string, unknown>) => {
     setStoryBusy(true);
     try {
@@ -439,11 +520,21 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
     }
   };
 
-  const handleUpload = async (slot: PhotoSlot | "voice" | "music", file: File) => {
+  const handleUpload = async (
+    slot: PhotoSlot | "voice" | "music",
+    file: File,
+    skipCompress = false
+  ) => {
     setUploadingSlot(slot);
     try {
       const caption = slot === "polaroid_a" || slot === "polaroid_b" ? captions[slot] : "";
-      const { data: nextData } = await uploadTenantMedia(slug, slot, file, caption);
+      const { data: nextData } = await uploadTenantMedia(
+        slug,
+        slot,
+        file,
+        caption,
+        skipCompress
+      );
       setData(nextData);
       notify("ok", ADMIN_COPY.messages.saved);
     } catch (err) {
@@ -666,20 +757,45 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                 {data.photos.gate.isPlaceholder && (
                   <p className="text-[11.5px] text-[#8A6A50]">{ADMIN_COPY.labels.placeholderNote}</p>
                 )}
-                <label className={secondaryBtnCls}>
-                  <Upload className="h-4 w-4" />
-                  <span>{uploadingSlot === "gate" ? ADMIN_COPY.actions.saving : ADMIN_COPY.actions.changePhoto}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleUpload("gate", f);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap justify-center sm:justify-start gap-2">
+                  <label className={secondaryBtnCls}>
+                    <Upload className="h-4 w-4" />
+                    <span>{uploadingSlot === "gate" ? ADMIN_COPY.actions.saving : ADMIN_COPY.actions.changePhoto}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          openEditorForFile(f, PHOTO_LABELS.gate, "4:5", async (edited) => {
+                            await handleUpload("gate", edited, true);
+                          });
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={loadingEditor || uploadingSlot === "gate"}
+                    onClick={() =>
+                      void openEditorForUrl(
+                        data.photos.gate.url,
+                        "gate.jpg",
+                        PHOTO_LABELS.gate,
+                        "4:5",
+                        async (edited) => {
+                          await handleUpload("gate", edited, true);
+                        }
+                      )
+                    }
+                    className={secondaryBtnCls}
+                  >
+                    <Crop className="h-4 w-4" />
+                    <span>تعديل / قص</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -839,22 +955,35 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
               {PHOTO_SLOTS.map((slot) => {
                 const info = data.photos[slot];
                 const isPolaroid = slot === "polaroid_a" || slot === "polaroid_b";
+                const isTreePhoto = slot === "tree_1" || slot === "tree_2";
+                const hideDemo = isTreePhoto && info.isPlaceholder;
+                const defaultAspect = PHOTO_DEFAULT_ASPECT[slot];
                 return (
                   <div key={slot} className="rounded-xl border border-[#DECBA9] bg-[#FBF2E0] p-3.5 space-y-3">
                     <div className="flex items-start gap-3">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={info.url}
-                        alt={PHOTO_LABELS[slot]}
-                        className="h-24 w-20 rounded-lg object-cover border border-[#DECBA9] shrink-0"
-                      />
+                      {hideDemo ? (
+                        <div className="h-24 w-20 rounded-lg border-2 border-dashed border-[#D8B26A] bg-[#EFE0C4] shrink-0 grid place-items-center text-center px-1">
+                          <span className="text-[11px] font-bold text-[#8A6A50]">
+                            {ADMIN_COPY.labels.ornamentEmpty}
+                          </span>
+                        </div>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={info.url}
+                          alt={PHOTO_LABELS[slot]}
+                          className="h-24 w-20 rounded-lg object-cover border border-[#DECBA9] shrink-0"
+                        />
+                      )}
                       <div className="flex-1 space-y-2">
                         <p className="text-[13.5px] font-extrabold text-[#4A0F16]">
                           {PHOTO_LABELS[slot]}
                         </p>
                         {info.isPlaceholder && (
                           <p className="text-[11px] text-[#8A6A50]">
-                            {ADMIN_COPY.labels.placeholderNote}
+                            {isTreePhoto
+                              ? "اختياري — لو مفيش صورة مش هتظهر على الشجرة."
+                              : ADMIN_COPY.labels.placeholderNote}
                           </p>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -869,11 +998,41 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                               className="hidden"
                               onChange={(e) => {
                                 const f = e.target.files?.[0];
-                                if (f) void handleUpload(slot, f);
+                                if (f) {
+                                  openEditorForFile(
+                                    f,
+                                    PHOTO_LABELS[slot],
+                                    defaultAspect,
+                                    async (edited) => {
+                                      await handleUpload(slot, edited, true);
+                                    }
+                                  );
+                                }
                                 e.target.value = "";
                               }}
                             />
                           </label>
+                          {!hideDemo && (
+                            <button
+                              type="button"
+                              disabled={loadingEditor || uploadingSlot === slot}
+                              onClick={() =>
+                                void openEditorForUrl(
+                                  info.url,
+                                  `${slot}.jpg`,
+                                  PHOTO_LABELS[slot],
+                                  defaultAspect,
+                                  async (edited) => {
+                                    await handleUpload(slot, edited, true);
+                                  }
+                                )
+                              }
+                              className={secondaryBtnCls}
+                            >
+                              <Crop className="h-3.5 w-3.5" />
+                              <span>تعديل / قص</span>
+                            </button>
+                          )}
                           {!info.isPlaceholder && (
                             <button
                               type="button"
@@ -959,20 +1118,50 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                               className="hidden"
                               onChange={(e) => {
                                 const file = e.target.files?.[0];
-                                if (file) void uploadOrnament(ornament.position, file);
+                                if (file) {
+                                  openEditorForFile(
+                                    file,
+                                    `${ADMIN_COPY.labels.ornamentSlot} ${toArabicIndic(ornament.position + 1)}`,
+                                    "1:1",
+                                    async (edited) => {
+                                      await uploadOrnament(ornament.position, edited);
+                                    }
+                                  );
+                                }
                                 e.target.value = "";
                               }}
                             />
                           </label>
                           {ornament.imageUrl && (
-                            <button
-                              type="button"
-                              onClick={() => void removeOrnament(ornament.position)}
-                              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#C9425F]/35 px-3 text-[12px] font-bold text-[#8E1C36]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>{ADMIN_COPY.actions.removePhoto}</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={loadingEditor || ornamentBusy === ornament.position}
+                                onClick={() =>
+                                  void openEditorForUrl(
+                                    ornament.imageUrl!,
+                                    `ornament-${ornament.position + 1}.jpg`,
+                                    `${ADMIN_COPY.labels.ornamentSlot} ${toArabicIndic(ornament.position + 1)}`,
+                                    "1:1",
+                                    async (edited) => {
+                                      await uploadOrnament(ornament.position, edited);
+                                    }
+                                  )
+                                }
+                                className={secondaryBtnCls}
+                              >
+                                <Crop className="h-3.5 w-3.5" />
+                                <span>تعديل / قص</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removeOrnament(ornament.position)}
+                                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#C9425F]/35 px-3 text-[12px] font-bold text-[#8E1C36]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{ADMIN_COPY.actions.removePhoto}</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1050,7 +1239,16 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) void addStorySlide("photo", file);
+                    if (file) {
+                      openEditorForFile(
+                        file,
+                        ADMIN_COPY.labels.storyAddPhoto,
+                        "9:16",
+                        async (edited) => {
+                          await addStorySlide("photo", edited);
+                        }
+                      );
+                    }
                     e.target.value = "";
                   }}
                 />
@@ -1137,6 +1335,27 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
                         >
                           {ADMIN_COPY.actions.save}
                         </button>
+                        {slide.kind === "photo" && slide.imageUrl && (
+                          <button
+                            type="button"
+                            disabled={loadingEditor || storyBusy}
+                            onClick={() =>
+                              void openEditorForUrl(
+                                slide.imageUrl!,
+                                `story-${index + 1}.jpg`,
+                                `سلايد ${toArabicIndic(index + 1)}`,
+                                "9:16",
+                                async (edited) => {
+                                  await replaceStorySlidePhoto(slide.id, edited);
+                                }
+                              )
+                            }
+                            className={secondaryBtnCls}
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                            <span>تعديل / قص</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void moveSlide(index, -1)}
@@ -1521,6 +1740,20 @@ export function AdminShell({ slug, initialData, publicBaseUrl }: AdminShellProps
           </form>
         )}
       </div>
+
+      {editor && (
+        <ImageEditorModal
+          file={editor.file}
+          title={editor.title}
+          defaultAspect={editor.defaultAspect}
+          onCancel={() => setEditor(null)}
+          onSave={async (editedFile) => {
+            const saveFn = editor.onSave;
+            setEditor(null);
+            await saveFn(editedFile);
+          }}
+        />
+      )}
     </div>
   );
 }

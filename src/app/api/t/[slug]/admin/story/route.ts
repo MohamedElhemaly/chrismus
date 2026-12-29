@@ -13,6 +13,7 @@ import {
   deleteStorySlide,
   getAdminPayload,
   reorderStorySlides,
+  replaceStorySlideMedia,
   updateStorySlide,
 } from "@/lib/repo";
 import { resolveAdminTenant } from "@/lib/session";
@@ -95,16 +96,22 @@ export async function POST(
       return NextResponse.json({ error: ADMIN_COPY.messages.notAnImage }, { status: 400 });
     }
     const media = await insertMedia(session.tenantId, buffer, detected.mimeType, detected.ext);
-    const data = await addStorySlide(session.tenantId, {
-      kind: "photo",
-      mediaId: media.id,
-      caption,
-      bgColor,
-    });
+    const replaceId = String(form.get("replaceId") || "").trim();
+    const data = replaceId
+      ? await replaceStorySlideMedia(session.tenantId, replaceId, media.id)
+      : await addStorySlide(session.tenantId, {
+          kind: "photo",
+          mediaId: media.id,
+          caption,
+          bgColor,
+        });
     return NextResponse.json({ ok: true, data });
   } catch (err) {
     if (err instanceof Error && err.message === "STORY_FULL") {
       return NextResponse.json({ error: ADMIN_COPY.messages.storyFull }, { status: 409 });
+    }
+    if (err instanceof Error && err.message === "STORY_NOT_FOUND") {
+      return new NextResponse(null, { status: 404 });
     }
     console.error("[tadmin-story-post] error:", err);
     return NextResponse.json({ error: ADMIN_COPY.messages.saveFailed }, { status: 500 });

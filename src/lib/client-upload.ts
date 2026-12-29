@@ -52,10 +52,11 @@ export async function uploadTenantMedia(
   slug: string,
   slot: MediaSlot,
   file: File,
-  caption = ""
+  caption = "",
+  skipCompress = false
 ): Promise<{ url: string; data: AdminPayload }> {
   const isPhoto = slot !== "voice" && slot !== "music";
-  const prepared = isPhoto ? await compressImageIfNeeded(file) : file;
+  const prepared = isPhoto && !skipCompress ? await compressImageIfNeeded(file) : file;
 
   const formData = new FormData();
   formData.append("slot", slot);

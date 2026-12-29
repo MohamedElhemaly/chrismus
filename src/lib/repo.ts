@@ -684,6 +684,32 @@ export async function updateStorySlide(
   return getAdminPayload(tenantId);
 }
 
+export async function replaceStorySlideMedia(
+  tenantId: TenantId,
+  id: string,
+  mediaId: string
+): Promise<AdminPayload> {
+  const db = getDb();
+  const existing = (
+    await db
+      .select({ mediaId: tenantStorySlides.mediaId })
+      .from(tenantStorySlides)
+      .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.id, id)))
+      .limit(1)
+  )[0];
+  if (!existing) throw new Error("STORY_NOT_FOUND");
+  const now = new Date().toISOString();
+  await db
+    .update(tenantStorySlides)
+    .set({ kind: "photo", mediaId, updatedAt: now })
+    .where(and(eq(tenantStorySlides.tenantId, tenantId), eq(tenantStorySlides.id, id)));
+  await db.update(tenantPages).set({ updatedAt: now }).where(eq(tenantPages.tenantId, tenantId));
+  if (existing.mediaId && existing.mediaId !== mediaId) {
+    await deleteMedia(tenantId, existing.mediaId);
+  }
+  return getAdminPayload(tenantId);
+}
+
 export async function reorderStorySlides(
   tenantId: TenantId,
   orderedIds: string[]
